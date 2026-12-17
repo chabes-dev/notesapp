@@ -64,14 +64,16 @@ export async function migrateOldNotes() {
   if (!old) { if (!migratedAt) await store.setMeta('migratedAt', now); return result; }
   for (const n of old.notes) {
     if (!n || !n.id || n.deleted) continue;
-    const mine = await store.get(n.id);
-    if (!mine) { await store.put(fromOld(n, old.folders, now)); result.added++; continue; }
-    const untouched = mine.source && !mine.deleted && mine.updated === mine.source.updated;
-    if (untouched && (n.updated || 0) > mine.source.updated) {
-      const fresh = fromOld(n, old.folders, now);
-      await store.put({ ...mine, text: fresh.text, updated: fresh.updated, folder: fresh.folder, source: fresh.source });
-      result.refreshed++;
-    }
+    try {                                     // one bad note must never stop the others, or the app
+      const mine = await store.get(n.id);
+      if (!mine) { await store.put(fromOld(n, old.folders, now)); result.added++; continue; }
+      const untouched = mine.source && !mine.deleted && mine.updated === mine.source.updated;
+      if (untouched && (n.updated || 0) > mine.source.updated) {
+        const fresh = fromOld(n, old.folders, now);
+        await store.put({ ...mine, text: fresh.text, updated: fresh.updated, folder: fresh.folder, source: fresh.source });
+        result.refreshed++;
+      }
+    } catch (err) { result.failed = (result.failed || 0) + 1; console.warn('Could not migrate note', n.id, err); }
   }
   if (!migratedAt) await store.setMeta('migratedAt', now);
   return result;

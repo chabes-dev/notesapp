@@ -1,7 +1,7 @@
 // The writing surface: CodeMirror 6 over plain Markdown.
 // Write: one sentence in focus, line kept at the centre, Markdown marks faded.
 // Edit: no focus; parts of speech coloured, style issues marked.
-import { EditorState, StateField, StateEffect, EditorSelection } from '@codemirror/state';
+import { EditorState, StateField, StateEffect, EditorSelection, Transaction } from '@codemirror/state';
 import { EditorView, ViewPlugin, Decoration, keymap, placeholder, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -108,7 +108,7 @@ function wrap(view, before, after, cursorInAfter = 0) {
   return true;
 }
 
-export function createEditor({ parent, text, onChange, onModeChange }) {
+export function createEditor({ parent, text, cursor, onChange, onModeChange }) {
   let view;
   const setMode = mode => {
     if (!view || view.state.field(modeField) === mode) return;
@@ -134,13 +134,27 @@ export function createEditor({ parent, text, onChange, onModeChange }) {
         placeholder('Start writing…'),
         markdownLook, focusMode, analysis, typewriter,
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'sentences' }),
-        EditorView.updateListener.of(u => { if (u.docChanged) onChange(u.state.doc.toString()); }),
+        EditorView.updateListener.of(u => { if (u.docChanged && !u.transactions.every(t => t.annotation(Transaction.remote))) onChange(u.state.doc.toString()); }),
       ],
     }),
   });
+  if (cursor) {
+    const len = view.state.doc.length, clamp = n => Math.max(0, Math.min(len, n | 0));
+    view.dispatch({ selection: EditorSelection.range(clamp(cursor.anchor), clamp(cursor.head)) });
+  }
+  // Text saved by another window: change only the part that differs, so the cursor stays put.
+  const replaceText = next => {
+    const cur = view.state.doc.toString();
+    if (cur === next) return;
+    let a = 0; while (a < cur.length && a < next.length && cur[a] === next[a]) a++;
+    let b = 0; while (b < cur.length - a && b < next.length - a && cur[cur.length - 1 - b] === next[next.length - 1 - b]) b++;
+    view.dispatch({ changes: { from: a, to: cur.length - b, insert: next.slice(a, next.length - b) }, annotations: Transaction.remote.of(true) });
+  };
   return {
     view,
     setMode,
+    replaceText,
+    get selection() { const r = view.state.selection.main; return { anchor: r.anchor, head: r.head }; },
     get mode() { return view.state.field(modeField); },
     getText: () => view.state.doc.toString(),
     focus: () => view.focus(),

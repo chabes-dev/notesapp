@@ -13,6 +13,8 @@ import { showLibrary, refreshLibrary, wireLibrary } from './library.js';
 const $ = s => document.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const S = { docs: new Map(), doc: null, editor: null, saveTimer: 0, statTimer: 0 };
+const bc = 'BroadcastChannel' in window ? new BroadcastChannel('writer') : null;   // keeps several windows in step
+const announce = d => { try { bc && bc.postMessage({ t: 'doc', doc: d }); } catch {} };
 let lastKey = 0;
 
 function setMoment(m) {
@@ -25,8 +27,36 @@ async function saveNow() {
   const d = S.doc; if (!d || !S.editor) return;
   const text = S.editor.getText();
   if (text === d.text) return;
+  // Another window saved this document since we loaded it, and we never heard: keep both versions.
+  const stored = await store.get(d.id);
+  if (stored && stored.updated > d.updated && stored.text !== d.text && S.doc === d) {
+    const copy = { ...newDoc(), text, folder: d.folder, lang: detectLang(text.slice(0, 4000)) };
+    S.docs.set(d.id, stored);
+    S.doc = copy;
+    try { localStorage.setItem('lastDoc', copy.id); } catch {}
+    await store.put(copy); announce(copy);
+    toast('This document changed in another window. Both versions are kept.');
+    return;
+  }
   d.text = text; d.updated = Date.now(); d.lang = detectLang(text.slice(0, 4000));
-  await store.put(d);
+  await store.put(d); announce(d);
+}
+
+// Another window saved: take its version unless this window has unsaved typing (saveNow sorts that out).
+function adopt(doc) {
+  const mine = S.docs.get(doc.id);
+  if (mine && mine.updated >= doc.updated && mine.deleted === doc.deleted) return;
+  S.docs.set(doc.id, doc);
+  if (S.doc && S.doc.id === doc.id && S.editor && S.editor.getText() === S.doc.text) {
+    S.doc = doc;
+    if (doc.deleted) { closeDoc().then(showLib); return; }
+    S.editor.replaceText(doc.text);
+  }
+  if (document.body.classList.contains('moment-library')) refreshLibrary(allDocs());
+}
+if (bc) bc.onmessage = e => { if (e.data && e.data.t === 'doc' && e.data.doc) adopt(e.data.doc); };
+async function resync() {                     // after sleep, or a message this window missed
+  for (const d of await store.all()) adopt(d);
 }
 function scheduleSave() { clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveNow, 400); }
 
@@ -74,17 +104,19 @@ async function showLib() {
   showLibrary(allDocs(), { selectedId: S.doc ? S.doc.id : undefined, onOpen: openById, onTrash: trashDoc });
 }
 async function openById(id) {
-  const d = S.docs.get(id); if (!d) return;
-  if (d.deleted) { d.deleted = 0; await store.put(d); }
+  const d = (await store.get(id)) || S.docs.get(id); if (!d) return;
+  S.docs.set(d.id, d);
+  if (d.deleted) { d.deleted = 0; d.updated = Date.now(); await store.put(d); announce(d); }
   await openDoc(d);
 }
 async function trashDoc(id) {
-  const d = S.docs.get(id); if (!d) return;
   if (S.doc && S.doc.id === id) await closeDoc();
-  d.deleted = Date.now();
+  const d = (await store.get(id)) || S.docs.get(id); if (!d) return;
+  S.docs.set(d.id, d);
+  d.deleted = Date.now(); d.updated = Date.now();
   refreshLibrary(allDocs());
-  await store.put(d);
-  toast(`“${titleOf(d.text)}” moved to trash · ⌘Z Undo`, async () => { d.deleted = 0; refreshLibrary(allDocs(), d.id); toast('Restored'); await store.put(d); });
+  await store.put(d); announce(d);
+  toast(`“${titleOf(d.text)}” moved to trash · ⌘Z Undo`, async () => { d.deleted = 0; d.updated = Date.now(); refreshLibrary(allDocs(), d.id); toast('Restored'); await store.put(d); announce(d); });
 }
 // Read: ⌘R opens the blog layout of the open document; ⌘R or Esc goes back to where you were.
 async function toggleRead() {
@@ -149,9 +181,12 @@ async function openDoc(d, mode = 'write') {
   S.doc = d;
   S.docs.set(d.id, d);
   try { localStorage.setItem('lastDoc', d.id); } catch {}
+  let cursor = null;
+  try { const c = JSON.parse(sessionStorage.getItem('cursor') || 'null'); if (c && c.id === d.id) cursor = c; } catch {}
   S.editor = createEditor({
     parent: $('#editor'),
     text: d.text,
+    cursor,
     onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); },
     onModeChange: m => { setMoment(m); if (m === 'edit') updateStatus(); },
   });
@@ -176,7 +211,7 @@ function setupUpdates() {
     const tryReload = async () => {
       const quiet = Date.now() - lastKey > 4000 || document.hidden || !document.hasFocus();
       if (!quiet) return setTimeout(tryReload, 1500);
-      await saveNow();
+      await saveNow(); rememberCursor();
       setTimeout(() => location.reload(), 150);
     };
     tryReload();
@@ -203,12 +238,16 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyZ' && !e.shiftKey && inLib && undo) { const u = undo; undo = null; go(u); }
   else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
 }, true);
-window.addEventListener('pagehide', () => { saveNow(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+function rememberCursor() {                 // a reload (update, or ⌘R in the browser) puts you back where you were
+  try { if (S.doc && S.editor) sessionStorage.setItem('cursor', JSON.stringify({ id: S.doc.id, ...S.editor.selection })); } catch {}
+}
+window.addEventListener('pagehide', () => { rememberCursor(); saveNow(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { rememberCursor(); saveNow(); } else resync(); });
+window.addEventListener('focus', () => { resync(); });
 
 async function boot() {
   await store.open();
-  await migrateOldNotes();
+  try { await migrateOldNotes(); } catch (err) { console.warn('Migration stopped', err); }   // never block opening the app
   for (const d of await store.all()) S.docs.set(d.id, d);
   const live = [...S.docs.values()].filter(d => !d.deleted).sort((a, b) => b.updated - a.updated);
   wireLibrary({ onEscape: () => { if (S.doc && S.editor) { setMoment(S.editor.mode); S.editor.focus(); } } });

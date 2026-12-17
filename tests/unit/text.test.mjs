@@ -41,3 +41,8 @@ test('statsCounts', () => {
   assert.deepEqual(stats('- [ ] task one\n> quote'), { words: 3, minutes: 1 });
   assert.equal(stats('w '.repeat(461)).minutes, 3);
 });
+
+test('noIsNotAbbreviation', () => {
+  assert.equal(at('I said no. Then I left.', 'Then'), 'Then I left.');
+  assert.equal(at('Turn left at 1st. Main road.', 'Main'), 'Main road.');
+});

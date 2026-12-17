@@ -60,7 +60,7 @@ export function wireLibrary({ onEscape }) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
     else if (e.key === 'Enter') { e.preventDefault(); if (L.selectedId) L.opts.onOpen(L.selectedId); }
     else if (e.key === 'Escape') { e.preventDefault(); if (L.query) { L.query = input.value = ''; render(); } else onEscape(); }
-    else if (mod && e.key === 'Backspace') { e.preventDefault(); if (L.selectedId) L.opts.onTrash(L.selectedId); }
+    else if (mod && e.key === 'Backspace' && !input.value) { e.preventDefault(); if (L.selectedId) L.opts.onTrash(L.selectedId); }   // with a query, ⌘⌫ just clears it
   });
   $('#library .rows').addEventListener('click', e => {
     const row = e.target.closest('.row'); if (row) L.opts.onOpen(row.dataset.id);

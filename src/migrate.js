@@ -8,15 +8,19 @@ function inline(nodes = []) {
   for (const n of nodes) {
     if (n.type === 'hardBreak') { out += '  \n'; continue; }
     if (n.type !== 'text') continue;
-    let s = n.text || '';
+    const raw = n.text || '';
     const marks = (n.marks || []).map(m => m.type);
     const link = (n.marks || []).find(m => m.type === 'link');
+    // Markdown needs the markers against the word: "**trust** " renders, "**trust **" doesn't.
+    const [, lead, core, trail] = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (!core) { out += raw; continue; }
+    let s = core;
     if (marks.includes('code')) s = '`' + s + '`';
     if (marks.includes('italic')) s = '_' + s + '_';
     if (marks.includes('bold')) s = '**' + s + '**';
     if (marks.includes('strike')) s = '~~' + s + '~~';
     if (link) s = `[${s}](${(link.attrs && link.attrs.href) || ''})`;
-    out += s;
+    out += lead + s + trail;
   }
   return out;
 }
@@ -66,9 +70,12 @@ function blocks(nodes = []) {
   return nodes.map(n => block(n)).filter(s => s !== '').join('\n\n');
 }
 
+const fromText = text => String(text || '').split('\n').map(s => s.trim()).filter(Boolean).join('\n\n');
+
+// A note whose structure is damaged falls back to its plain text, so nothing is lost.
 export function tiptapToMarkdown(doc, fallbackText = '') {
-  const body = doc && doc.content
-    ? blocks(doc.content)
-    : String(fallbackText || '').split('\n').map(s => s.trim()).filter(Boolean).join('\n\n');
+  let body;
+  try { body = doc && Array.isArray(doc.content) ? blocks(doc.content) : fromText(fallbackText); }
+  catch { body = fromText(fallbackText); }
   return body ? body + '\n' : '';
 }

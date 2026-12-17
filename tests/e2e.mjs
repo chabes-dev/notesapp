@@ -262,8 +262,7 @@ check('exportZip', async ({ page }) => {
   await seedTitles(page);
   await page.evaluate(n => window.__putStore('notes-app', 'notes', n), oldNote('d', 'Alpha piece\nsame title, different doc', { updated: T0 }));
   await boot(page);
-  await page.keyboard.type('gamma'); await page.keyboard.press(MOD + '+Backspace'); await settle(page);
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press(MOD + '+Backspace'); await settle(page);   // Beta, [Gamma], Alpha, Alpha
   const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press(MOD + '+Shift+KeyE')]);
   assert(/^writer-\d{4}-\d{2}-\d{2}\.zip$/.test(dl.suggestedFilename()), 'name: ' + dl.suggestedFilename());
   const { unzipSync, strFromU8 } = require('fflate');
@@ -308,6 +307,48 @@ check('noSettingsAnywhere', async ({ page }) => {
   assert(await page.title() === 'Writer', 'title: ' + await page.title());
   const man = await (await page.request.get(URL0 + '/manifest.webmanifest')).json();
   assert(man.name === 'Writer' && man.start_url === './' && man.scope === './', 'manifest: ' + JSON.stringify(man));
+});
+
+/* ---------- Final review fixes ---------- */
+check('twoWindowsNeverOverwrite', async ({ page, ctx }) => {
+  await editor(page); await page.keyboard.type('Shared draft.'); await page.waitForTimeout(700);
+  const b = await ctx.newPage(); b.errors = []; b.on('pageerror', e => b.errors.push(e.message));
+  await boot(b);                                                  // same document, second window
+  await page.bringToFront(); await page.click('.cm-content');
+  await page.keyboard.press('End'); await page.keyboard.type(' Written in A.'); await page.waitForTimeout(700);
+  await b.bringToFront(); await b.waitForTimeout(200);
+  assert((await editorText(b)).includes('Written in A.'), 'window B is stale: ' + await editorText(b));
+  await b.click('.cm-content'); await b.keyboard.press('Control+End'); await b.keyboard.type(' And B.'); await b.waitForTimeout(700);
+  const all = (await docs(page)).map(d => d.text).join('|');
+  assert(all.includes('Written in A.') && all.includes('And B.'), 'lost text: ' + all);
+  assert(!b.errors.length, b.errors.join('; '));
+});
+check('missedUpdateKeepsBothVersions', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Original.'); await page.waitForTimeout(700);
+  const d = (await docs(page))[0];
+  await page.evaluate(x => window.__putStore('writer', 'docs', x), { ...d, text: 'Written elsewhere.\n', updated: d.updated + 5000 });
+  await page.keyboard.type(' Mine.'); await page.waitForTimeout(700);
+  const all = (await docs(page)).map(x => x.text).join('|');
+  assert(all.includes('Written elsewhere.') && all.includes('Original. Mine.'), 'a version was lost: ' + all);
+});
+check('migrationSurvivesBadNote', async ({ page }) => {
+  await blank(page); await page.evaluate(n => window.__seedOld(n), [oldNote('ok', 'Good note\nbody'), { ...oldNote('bad', 'Broken note\nstill readable'), doc: { type: 'doc', content: [{ type: 'paragraph', content: 7 }] } }]);
+  await boot(page);
+  const t = (await docs(page)).map(d => d.text).join('|');
+  assert(t.includes('Good note') && t.includes('Broken note'), 'notes: ' + t);
+});
+check('libraryCmdBackspaceClearsQuery', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  await page.keyboard.type('gam'); await page.keyboard.press(MOD + '+Backspace'); await settle(page);
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await settle(page);
+  assert((await rows(page)).length === 3, 'trashed while searching: ' + await rows(page));
+});
+check('reloadKeepsCursor', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Line one.\nLine two.\nLine three.');
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); await page.keyboard.press('End');
+  await page.waitForTimeout(600); await page.reload(); await page.waitForFunction(() => window.__ready === true);
+  await page.keyboard.type(' X');
+  assert((await editorText(page)).startsWith('Line one. X'), 'cursor moved: ' + JSON.stringify(await editorText(page)));
 });
 
 /* ---------- run ---------- */

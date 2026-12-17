@@ -49,3 +49,12 @@ test('nullDocUsesText', () => {
 test('emptyDoc', () => {
   assert.equal(md(doc({ type: 'paragraph' })), '');
 });
+
+test('spacesOutsideMarks', () => {
+  assert.equal(md(doc(p(t('The tension is '), t('trust ', ['bold']), t('not price.')))), 'The tension is **trust** not price.\n');
+  assert.equal(md(doc(p(t('a'), t(' b', ['italic'])))), 'a _b_\n');
+  assert.equal(md(doc(p(t('a'), t(' ', ['bold']), t('b')))), 'a b\n');
+});
+test('malformedContentFallsBack', () => {
+  assert.equal(md({ type: 'doc', content: 'oops' }, 'Fallback text'), 'Fallback text\n');
+});

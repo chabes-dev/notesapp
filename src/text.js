@@ -1,6 +1,6 @@
 // Small text helpers: the sentence under the cursor (for Focus), titles and counts.
 
-const ABBR = new Set(['sr', 'sra', 'srta', 'dr', 'dra', 'mr', 'mrs', 'ms', 'prof', 'e.g', 'i.e', 'etc', 'vs', 'p.ex', 'cf', 'av', 'n', 'no', 'st']);
+const ABBR = new Set(['sr', 'sra', 'srta', 'dr', 'dra', 'mr', 'mrs', 'ms', 'prof', 'e.g', 'i.e', 'etc', 'vs', 'p.ex', 'cf', 'av']);
 const TERM = '.!?…';
 const CLOSE = '"\'”’)]»';
 
