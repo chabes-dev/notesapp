@@ -609,19 +609,26 @@ check('dragDocOntoFolder', async ({ page }) => {
   await page.dragAndDrop('#library .row.doc.current', '#library .frow[data-folder="Target"]'); await page.waitForTimeout(500);
   assert((await store(page)).find(d => d.text.startsWith('Loose doc')).folder === 'Target', 'drag did not move');
 });
-check('sidebarStaysWhileWriting', async ({ page }) => {
+check('typingGoesToFocusMode', async ({ page }) => {
   await editor(page); await page.keyboard.type('One'); await page.waitForTimeout(400);
   await page.keyboard.press(MOD + '+0'); await page.keyboard.press('Enter'); await settle(page);
   assert(await page.isVisible('#library .rows') && !(await libOpen(page)), 'sidebar closed on open');
-  await page.keyboard.type(' two'); assert((await editorText(page)).startsWith('One two'), 'typing went elsewhere: ' + await editorText(page));
-  await page.keyboard.press(MOD + '+0'); await settle(page); assert(await libOpen(page), '⌘0 did not focus the library');
+  const left = () => page.evaluate(() => document.querySelector('#editor').getBoundingClientRect().left);
+  assert(await left() > 300, 'editor not beside the sidebar');
+  await page.keyboard.type(' two'); await settle(page);
+  assert((await editorText(page)).startsWith('One two'), 'typing went elsewhere: ' + await editorText(page));
+  assert(!(await page.isVisible('#library .rows')), 'sidebar stayed while typing');
+  assert(await left() === 0, 'text not full width: ' + await left());
+  await page.mouse.move(500, 300); await page.mouse.move(540, 320); await settle(page);
+  assert(!(await page.isVisible('#library .rows')), 'mouse reopened the sidebar');
+  assert(await page.evaluate(() => document.querySelector('#topbar').classList.contains('show')), 'bar not back');
+  await page.keyboard.press(MOD + '+0'); await settle(page); assert(await libOpen(page), '⌘0 did not open the library');
   await page.keyboard.press(MOD + '+0'); await settle(page);
   assert(!(await page.isVisible('#library .rows')), 'second ⌘0 did not close');
 });
 check('chromeGoesAwayWhenTyping', async ({ page }) => {
   await editor(page); await page.keyboard.type('# Bar test\n\nWords.'); await page.waitForTimeout(400);
   const shown = () => page.evaluate(() => document.querySelector('#topbar').classList.contains('show'));
-  const libOpacity = () => page.evaluate(() => getComputedStyle(document.querySelector('#library')).opacity);
   assert(!(await shown()), 'bar visible while typing');
   await page.mouse.move(600, 400); await page.mouse.move(640, 420); await settle(page);
   assert(await shown(), 'bar did not come back on mouse move');
@@ -632,15 +639,17 @@ check('chromeGoesAwayWhenTyping', async ({ page }) => {
   assert(await page.evaluate(() => localStorage.getItem('focusUnit')) === 'paragraph', 'menu focus unit');
   await page.click('#topbar [data-a="side"]'); await settle(page);
   assert(await page.evaluate(() => document.body.classList.contains('side')), 'sidebar button');
+  await page.click('#topbar [data-a="side"]'); await settle(page);
+  assert(!(await page.evaluate(() => document.body.classList.contains('side'))), 'sidebar button closes');
+  assert(await page.evaluate(() => !!document.activeElement.closest('#editor')), 'focus not back in the text');
+  await page.keyboard.press(MOD + '+e'); await settle(page);
   await page.mouse.move(640, 420); await page.mouse.move(700, 440); await settle(page);
-  await page.click('.cm-line >> nth=-1'); await settle(page);
-  assert(await page.evaluate(() => !!document.activeElement.closest('#editor')), 'focus left the text');
-  assert(await libOpacity() === '1' && await shown(), 'chrome not shown before typing');
+  const status = () => page.evaluate(() => getComputedStyle(document.querySelector('#status')).opacity);
+  assert(await status() === '1', 'counts hidden in Edit before typing');
   await page.keyboard.type('x'); await page.waitForTimeout(400);
-  assert(!(await shown()), 'bar stayed while typing');
-  assert(await libOpacity() === '0', 'sidebar stayed while typing: ' + await libOpacity());
+  assert(!(await shown()) && await status() === '0', 'chrome stayed while typing');
   await page.mouse.move(500, 300); await page.mouse.move(540, 320); await page.waitForTimeout(400);
-  assert(await libOpacity() === '1' && await shown(), 'chrome did not return');
+  assert(await shown() && await status() === '1', 'chrome did not return');
 });
 check('reopensWhereYouLeftOff', async ({ page }) => {
   await editor(page); await page.keyboard.type('# First\n\nAlpha beta gamma.'); await page.keyboard.press('ArrowUp'); await page.waitForTimeout(500);

@@ -453,7 +453,8 @@ window.addEventListener('keydown', e => {
   else if (/^Digit[1-5]$/.test(e.code) && !e.shiftKey && document.body.classList.contains('moment-edit')) go(() => setFilter(POS[+e.code.slice(5) - 1][0]));
 }, true);
 
-/* ---------- chrome (top bar, sidebar, counts): there until you type; back when the mouse moves ---------- */
+/* ---------- chrome: top bar and counts are there until you type; typing also closes the sidebar (focus mode).
+   A mouse nudge brings back the bar and counts; ⌘0 or the bar's button brings back the sidebar. ---------- */
 const HOVER = window.matchMedia('(hover: hover) and (pointer: fine)');
 let barTimer = 0;
 const bar = $('#topbar');
@@ -466,7 +467,10 @@ function setTyping(on) {
   const b = document.body.classList;
   if (on === b.contains('typing')) { if (!on && HOVER.matches && !bar.classList.contains('show')) showBar(true); return; }
   b.toggle('typing', on);
-  if (on) { $('#topbar .tb-menu').hidden = true; showBar(false); }
+  if (on) {
+    $('#topbar .tb-menu').hidden = true; showBar(false);
+    if (b.contains('side') && !b.contains('moment-library')) b.remove('side');   // focus mode: the text takes the whole window
+  }
   else if (HOVER.matches) showBar(true);
 }
 function renderBar() {
@@ -523,7 +527,7 @@ bar.addEventListener('click', e => {
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey && e.key.length !== 1) return;
   if (!e.target.closest || !e.target.closest('#editor')) return;
-  if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Tab') { moved = 0; setTyping(true); }
+  if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Tab' || e.key === 'Process') { moved = 0; setTyping(true); }
 });
 document.addEventListener('pointerdown', e => { if (!bar.contains(e.target)) { $('#topbar .tb-menu').hidden = true; } });
 

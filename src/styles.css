@@ -149,9 +149,7 @@ body.moment-library #editor, body.moment-library #status, body.moment-library #f
 /* Top bar: hidden; slides in when the mouse touches the top edge (never while typing, never on touch) */
 #topbar { position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: color-mix(in srgb, var(--paper) 94%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid #E4E4E4; font: 13px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: var(--ink); transform: translateY(-100%); opacity: 0; transition: transform .18s ease, opacity .18s ease; pointer-events: none; }
 #topbar.show { transform: none; opacity: 1; pointer-events: auto; }
-/* Typing: the sidebar and counts fade (they keep their place, so the text never jumps); a mouse nudge brings them back. */
-#library, #status { transition: opacity .25s ease; }
-body.typing.side #library { opacity: 0; pointer-events: none; }
+/* Typing: the counts fade with the top bar (the sidebar closes); a mouse nudge brings them back. */
 body.typing #status { opacity: 0 !important; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) {
   body.side #library, body.moment-library #library { top: 40px; }   /* room for the top bar */
