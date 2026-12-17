@@ -21,6 +21,8 @@ function setTitle() { document.title = S.doc && S.editor && !document.body.class
 function setMoment(m) {
   document.body.className = document.body.className.replace(/\bmoment-\w+/g, '').trim() + ' moment-' + m;
   setTitle();
+  if (m === 'library' || m === 'read') queueMicrotask(() => setTyping(false));
+  queueMicrotask(() => { if (bar.classList.contains('show')) renderBar(); });
 }
 
 /* ---------- saving ---------- */
@@ -145,6 +147,7 @@ async function closeDoc() {
   if (S.editor) {
     await saveNow();
     const d = S.doc;
+    keepCursor();
     S.editor.destroy(); S.editor = null; S.doc = null;
     if (d && isBlank(d)) { S.docs.delete(d.id); await store.del(d.id); }
   }
@@ -375,12 +378,13 @@ async function newDocNow() {
 
 async function openDoc(d, mode = 'write') {
   if (S.doc && S.doc !== d) await closeDoc(); else await saveNow();
-  if (S.editor) S.editor.destroy();
+  if (S.editor) { keepCursor(); S.editor.destroy(); }
   S.doc = d;
   S.docs.set(d.id, d);
   try { localStorage.setItem('lastDoc', d.id); } catch {}
   let cursor = null;
   try { const c = JSON.parse(sessionStorage.getItem('cursor') || 'null'); if (c && c.id === d.id) cursor = c; } catch {}
+  if (!cursor) { const h = cursors()[d.id]; cursor = h != null ? { anchor: h, head: h } : { anchor: d.text.length, head: d.text.length }; }   // where you left it, else the end
   S.editor = createEditor({
     parent: $('#editor'),
     text: d.text,
@@ -449,14 +453,21 @@ window.addEventListener('keydown', e => {
   else if (/^Digit[1-5]$/.test(e.code) && !e.shiftKey && document.body.classList.contains('moment-edit')) go(() => setFilter(POS[+e.code.slice(5) - 1][0]));
 }, true);
 
-/* ---------- top bar: only while the mouse is at the top edge; gone as soon as you type ---------- */
+/* ---------- chrome (top bar, sidebar, counts): there until you type; back when the mouse moves ---------- */
 const HOVER = window.matchMedia('(hover: hover) and (pointer: fine)');
 let barTimer = 0;
 const bar = $('#topbar');
 function showBar(on) {
   clearTimeout(barTimer);
   if (on) { bar.classList.add('show'); renderBar(); }
-  else barTimer = setTimeout(() => { if (!$('#topbar .tb-menu').hidden) return; bar.classList.remove('show'); }, 350);
+  else barTimer = setTimeout(() => { if (!$('#topbar .tb-menu').hidden) return; bar.classList.remove('show'); }, 0);
+}
+function setTyping(on) {
+  const b = document.body.classList;
+  if (on === b.contains('typing')) { if (!on && HOVER.matches && !bar.classList.contains('show')) showBar(true); return; }
+  b.toggle('typing', on);
+  if (on) { $('#topbar .tb-menu').hidden = true; showBar(false); }
+  else if (HOVER.matches) showBar(true);
 }
 function renderBar() {
   $('#topbar .tb-title').textContent = S.doc && S.editor && !document.body.classList.contains('moment-library') ? titleOf(S.editor.getText()) : (document.body.classList.contains('moment-library') ? 'Library' : '');
@@ -480,7 +491,7 @@ function toggleMenu() {
   box.hidden = false;
 }
 async function menuAction(a) {
-  $('#topbar .tb-menu').hidden = true; showBar(false);
+  $('#topbar .tb-menu').hidden = true;
   if (document.body.classList.contains('moment-read') && a !== 'read' && a !== 'keys' && a !== 'export') leaveRead();
   if (a === 'write' || a === 'edit') { if (S.editor) { if (document.body.classList.contains('moment-library')) { setMoment(S.editor.mode); } S.editor.setMode(a); S.editor.focus(); } }
   else if (a === 'read') toggleRead();
@@ -490,12 +501,13 @@ async function menuAction(a) {
   else if (a === 'export') exportAll();
   else if (a === 'keys') toggleKeys();
 }
+let moved = 0, lastXY = null;
 document.addEventListener('mousemove', e => {
-  if (!HOVER.matches) return;
-  if (e.clientY <= 40 || bar.contains(e.target)) showBar(true);
-  else if (bar.classList.contains('show') && e.clientY > 64) showBar(false);
+  if (lastXY) moved += Math.abs(e.clientX - lastXY[0]) + Math.abs(e.clientY - lastXY[1]);
+  lastXY = [e.clientX, e.clientY];
+  if (moved > 6) { moved = 0; setTyping(false); }   // a nudge of the trackpad, not a twitch
 }, { passive: true });
-document.addEventListener('mouseleave', () => showBar(false));
+document.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') setTyping(false); });
 bar.addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });   // keep the cursor in the text
 bar.addEventListener('click', e => {
   const m = e.target.closest('[data-m]'); if (m) { menuAction(m.dataset.m); return; }
@@ -507,7 +519,12 @@ bar.addEventListener('click', e => {
   else if (a === 'preview') toggleSplit();
   setTimeout(renderBar, 50);
 });
-window.addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey && bar.classList.contains('show') && $('#topbar .tb-menu').hidden) { clearTimeout(barTimer); bar.classList.remove('show'); } });
+// Typing in the text makes everything else go away.
+window.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey && e.key.length !== 1) return;
+  if (!e.target.closest || !e.target.closest('#editor')) return;
+  if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Backspace' || e.key === 'Tab') { moved = 0; setTyping(true); }
+});
 document.addEventListener('pointerdown', e => { if (!bar.contains(e.target)) { $('#topbar .tb-menu').hidden = true; } });
 
 // {{TOC}} links scroll inside Read or Preview instead of changing the address.
@@ -529,7 +546,16 @@ if (window.visualViewport) {
   const place = () => document.documentElement.style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px');
   visualViewport.addEventListener('resize', place); visualViewport.addEventListener('scroll', place);
 }
+// Each document reopens where you left the cursor (kept on this device only).
+function cursors() { try { return JSON.parse(localStorage.getItem('cursors') || '{}'); } catch { return {}; } }
+function keepCursor() {
+  if (!S.doc || !S.editor) return;
+  const all = cursors(); delete all[S.doc.id]; all[S.doc.id] = S.editor.selection.head;
+  const ids = Object.keys(all); for (const id of ids.slice(0, Math.max(0, ids.length - 300))) delete all[id];
+  try { localStorage.setItem('cursors', JSON.stringify(all)); } catch {}
+}
 function rememberCursor() {                 // a reload (update, or ⌘R in the browser) puts you back where you were
+  keepCursor();
   try { if (S.doc && S.editor) sessionStorage.setItem('cursor', JSON.stringify({ id: S.doc.id, ...S.editor.selection })); } catch {}
 }
 window.addEventListener('pagehide', () => { rememberCursor(); saveNow(); });
@@ -549,6 +575,7 @@ async function boot() {
   else showLib();
   try { if (localStorage.getItem('split') && WIDE.matches) setSplit(true); } catch {}
   setupUpdates();
+  if (HOVER.matches) showBar(true);
   window.__ready = true;
 }
 boot();

@@ -16,7 +16,7 @@ The notes app turned into a notes app: lists, folders, panes, floating windows, 
 - **Library:** one quiet list of documents (title, word count, last edited), newest first. Type to filter. Return opens.
   - Folders (one level) live in a folder column on wide screens (All documents · folders A–Z · + New folder · Archive ▸). ⌥⌘N new folder; Return renames; ⌘⌫ archives (again restores). Empty and archived folders are kept in meta `folderList`. Drag a document onto a folder to move it.
   - The sidebar opens with ⌘0 and stays while writing; ⌘0 from the Library closes it.
-- **Top bar on hover only:** sidebar, back/forward, title, menu (Write/Edit/Read, focus unit, Find, New folder, Export, Keys), ▶ preview. Shown when the mouse reaches the top edge, gone when typing. Not on touch screens.
+- **Chrome goes away when you write:** top bar (sidebar, back/forward, title, menu with Write/Edit/Read, focus unit, Find, New folder, Export, Keys; ▶ preview), sidebar and counts are visible until you type in the text, then fade; moving the mouse brings them back. Top bar not on touch screens.
 - **Hanging marks:** on wide screens `#`, `- `, `> ` sit in the left margin so the text edge stays straight.
 - **Write moment:** one centred column of about 64 characters in iA Writer Duo (open-source font). Focus on the current sentence, everything else faded. Typewriter scroll: the line you're typing stays at the vertical centre. Faded Markdown marks. No counters, no underlines, no chrome.
 - **Edit moment:** the same text, now analysed. Parts of speech get colours (nouns, verbs, adjectives, adverbs, conjunctions). Style check marks fillers, clichés and redundancies. Word count and reading time show in a thin bottom line. Focus mode is off, the whole text visible.

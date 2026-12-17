@@ -613,25 +613,42 @@ check('sidebarStaysWhileWriting', async ({ page }) => {
   await editor(page); await page.keyboard.type('One'); await page.waitForTimeout(400);
   await page.keyboard.press(MOD + '+0'); await page.keyboard.press('Enter'); await settle(page);
   assert(await page.isVisible('#library .rows') && !(await libOpen(page)), 'sidebar closed on open');
-  await page.keyboard.type(' two'); assert((await editorText(page)).includes('two'), 'typing went elsewhere: ' + await editorText(page));
+  await page.keyboard.type(' two'); assert((await editorText(page)).startsWith('One two'), 'typing went elsewhere: ' + await editorText(page));
   await page.keyboard.press(MOD + '+0'); await settle(page); assert(await libOpen(page), '⌘0 did not focus the library');
   await page.keyboard.press(MOD + '+0'); await settle(page);
   assert(!(await page.isVisible('#library .rows')), 'second ⌘0 did not close');
 });
-check('topBarOnlyOnHover', async ({ page }) => {
+check('chromeGoesAwayWhenTyping', async ({ page }) => {
   await editor(page); await page.keyboard.type('# Bar test\n\nWords.'); await page.waitForTimeout(400);
   const shown = () => page.evaluate(() => document.querySelector('#topbar').classList.contains('show'));
-  await page.mouse.move(600, 400); await settle(page);
-  assert(!(await shown()), 'bar visible without hover');
-  await page.mouse.move(600, 8); await page.waitForTimeout(300);
-  assert(await shown(), 'bar did not appear at the top edge');
+  const libOpacity = () => page.evaluate(() => getComputedStyle(document.querySelector('#library')).opacity);
+  assert(!(await shown()), 'bar visible while typing');
+  await page.mouse.move(600, 400); await page.mouse.move(640, 420); await settle(page);
+  assert(await shown(), 'bar did not come back on mouse move');
   assert(await page.textContent('#topbar .tb-title') === 'Bar test', 'title: ' + await page.textContent('#topbar .tb-title'));
   await page.click('#topbar [data-a="preview"]'); await settle(page);
   assert(await page.evaluate(() => document.body.classList.contains('split')), '▶ did not open the preview');
   await page.click('#topbar [data-a="menu"]'); await page.click('#topbar [data-m="paragraph"]'); await settle(page);
   assert(await page.evaluate(() => localStorage.getItem('focusUnit')) === 'paragraph', 'menu focus unit');
-  await page.mouse.move(600, 8); await page.waitForTimeout(300); await page.keyboard.type('x'); await settle(page);
+  await page.click('#topbar [data-a="side"]'); await settle(page);
+  assert(await page.evaluate(() => document.body.classList.contains('side')), 'sidebar button');
+  await page.mouse.move(640, 420); await page.mouse.move(700, 440); await settle(page);
+  await page.click('.cm-line >> nth=-1'); await settle(page);
+  assert(await page.evaluate(() => !!document.activeElement.closest('#editor')), 'focus left the text');
+  assert(await libOpacity() === '1' && await shown(), 'chrome not shown before typing');
+  await page.keyboard.type('x'); await page.waitForTimeout(400);
   assert(!(await shown()), 'bar stayed while typing');
+  assert(await libOpacity() === '0', 'sidebar stayed while typing: ' + await libOpacity());
+  await page.mouse.move(500, 300); await page.mouse.move(540, 320); await page.waitForTimeout(400);
+  assert(await libOpacity() === '1' && await shown(), 'chrome did not return');
+});
+check('reopensWhereYouLeftOff', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# First\n\nAlpha beta gamma.'); await page.keyboard.press('ArrowUp'); await page.waitForTimeout(500);
+  await makeDoc(page, 'Second doc');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  await page.fill('#library input.find', 'First'); await page.keyboard.press('Enter'); await settle(page);
+  await page.keyboard.type('X');
+  assert((await editorText(page)).split('\n')[1] === 'X', 'cursor not kept: ' + JSON.stringify(await editorText(page)));
 });
 check('hangingMarks', async ({ page }) => {
   await editor(page); await page.keyboard.type('## Heading here'); await settle(page);
@@ -646,7 +663,7 @@ for (const [name, fn] of Object.entries(checks)) {
   if (only.length && !only.includes(name)) continue;
   const env = await fresh(fn.opts);
   try { await fn(env); if (env.page.errors.length) throw new Error('page errors: ' + env.page.errors.join('; ')); console.log('PASS', name); }
-  catch (e) { failed++; console.log('FAIL', name + ':', e.message.split('\n')[0]); }
+  catch (e) { failed++; console.log('FAIL', name + ':', e.message.split('\n').slice(0, process.env.LONG ? 12 : 1).join('\n')); }
   await env.ctx.close();
 }
 await browser.close(); server.close();
