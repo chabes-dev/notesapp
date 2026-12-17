@@ -1,0 +1,149 @@
+// The writing surface: CodeMirror 6 over plain Markdown.
+// Write: one sentence in focus, line kept at the centre, Markdown marks faded.
+// Edit: no focus; parts of speech coloured, style issues marked.
+import { EditorState, StateField, StateEffect, EditorSelection } from '@codemirror/state';
+import { EditorView, ViewPlugin, Decoration, keymap, placeholder, drawSelection } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { syntaxTree } from '@codemirror/language';
+import { search, searchKeymap } from '@codemirror/search';
+import { sentenceAt } from './text.js';
+import { detectLang, tagWords, styleIssues } from './analyze.js';
+
+const setModeFx = StateEffect.define();
+const modeField = StateField.define({
+  create: () => 'write',
+  update: (v, tr) => { for (const e of tr.effects) if (e.is(setModeFx)) v = e.value; return v; },
+});
+
+/* ---------- faded Markdown marks + semantic styling (both moments) ---------- */
+const MARKS = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'ListMark', 'QuoteMark', 'LinkMark', 'URL', 'StrikethroughMark', 'TaskMarker', 'CodeInfo', 'HorizontalRule']);
+const STYLE = { StrongEmphasis: 'cm-md-strong', Emphasis: 'cm-md-em', Strikethrough: 'cm-md-strike', InlineCode: 'cm-md-code', FencedCode: 'cm-md-code' };
+const markDeco = Decoration.mark({ class: 'cm-md-mark' });
+const headLine = Decoration.line({ class: 'cm-md-heading' });
+function mdDecos(view) {
+  const out = [];
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(view.state).iterate({
+      from, to,
+      enter: n => {
+        if (MARKS.has(n.name)) out.push(markDeco.range(n.from, n.to));
+        else if (STYLE[n.name]) out.push(Decoration.mark({ class: STYLE[n.name] }).range(n.from, n.to));
+        else if (/^ATXHeading/.test(n.name)) out.push(headLine.range(view.state.doc.lineAt(n.from).from));
+      },
+    });
+  }
+  return Decoration.set(out.filter(r => r.from < r.to || r.value.spec.class === 'cm-md-heading'), true);
+}
+const markdownLook = ViewPlugin.fromClass(class {
+  constructor(v) { this.decorations = mdDecos(v); }
+  update(u) { if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = mdDecos(u.view); }
+}, { decorations: v => v.decorations });
+
+/* ---------- Write: focus on the current sentence ---------- */
+const fade = Decoration.mark({ class: 'cm-unfocused' });
+function focusDecos(view) {
+  if (view.state.field(modeField) !== 'write') return Decoration.none;
+  const { state } = view, head = state.selection.main.head, line = state.doc.lineAt(head);
+  const s = sentenceAt(line.text, head - line.from);
+  const a = line.from + s.from, b = line.from + s.to;
+  const out = [];
+  for (const { from, to } of view.visibleRanges) {
+    if (from < Math.min(a, to)) out.push(fade.range(from, Math.min(a, to)));
+    if (Math.max(b, from) < to) out.push(fade.range(Math.max(b, from), to));
+  }
+  return Decoration.set(out, true);
+}
+const focusMode = ViewPlugin.fromClass(class {
+  constructor(v) { this.decorations = focusDecos(v); }
+  update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some(t => t.effects.some(e => e.is(setModeFx)))) this.decorations = focusDecos(u.view); }
+}, { decorations: v => v.decorations });
+
+// Typewriter: in Write, every edit or cursor move keeps the cursor line at the vertical centre.
+const typewriter = EditorState.transactionExtender.of(tr => {
+  if (tr.state.field(modeField) !== 'write' || !(tr.docChanged || tr.selection)) return null;
+  return { effects: EditorView.scrollIntoView(tr.newSelection.main.head, { y: 'center' }) };
+});
+
+/* ---------- Edit: parts of speech + style check on what's visible ---------- */
+const MARGIN = 2000;
+function analysisDecos(view) {
+  if (view.state.field(modeField) !== 'edit') return Decoration.none;
+  const doc = view.state.doc, out = [], done = [];
+  for (const { from, to } of view.visibleRanges) {
+    const a = doc.lineAt(Math.max(0, from - MARGIN)).from, b = doc.lineAt(Math.min(doc.length, to + MARGIN)).to;
+    if (done.some(([x, y]) => a >= x && b <= y)) continue;
+    done.push([a, b]);
+    const text = doc.sliceString(a, b), lang = detectLang(text);
+    for (const t of tagWords(text, lang)) out.push(Decoration.mark({ class: 'cm-pos-' + t.pos }).range(a + t.from, a + t.to));
+    for (const i of styleIssues(text, lang)) out.push(Decoration.mark({ class: 'cm-issue-' + i.kind }).range(a + i.from, a + i.to));
+  }
+  return Decoration.set(out, true);
+}
+const analysis = ViewPlugin.fromClass(class {
+  constructor(v) { this.view = v; this.decorations = analysisDecos(v); this.timer = 0; }
+  update(u) {
+    const modeChanged = u.transactions.some(t => t.effects.some(e => e.is(setModeFx)));
+    if (modeChanged) { this.decorations = analysisDecos(u.view); return; }
+    if (u.docChanged) this.decorations = this.decorations.map(u.changes);
+    if (u.docChanged || u.viewportChanged) {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => { this.decorations = analysisDecos(this.view); this.view.dispatch({}); }, 150);
+    }
+  }
+  destroy() { clearTimeout(this.timer); }
+}, { decorations: v => v.decorations });
+
+/* ---------- Markdown by keys: ⌘B ⌘I ⌘K ---------- */
+function wrap(view, before, after, cursorInAfter = 0) {
+  view.dispatch(view.state.changeByRange(r => {
+    const text = view.state.sliceDoc(r.from, r.to);
+    const insert = before + text + after;
+    const pos = r.empty || cursorInAfter ? r.from + before.length + text.length + cursorInAfter : null;
+    return {
+      changes: { from: r.from, to: r.to, insert },
+      range: pos != null ? EditorSelection.cursor(pos) : EditorSelection.range(r.from + before.length, r.from + before.length + text.length),
+    };
+  }), { userEvent: 'input' });
+  return true;
+}
+
+export function createEditor({ parent, text, onChange, onModeChange }) {
+  let view;
+  const setMode = mode => {
+    if (!view || view.state.field(modeField) === mode) return;
+    view.dispatch({ effects: setModeFx.of(mode) });
+    if (mode === 'write') view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'center' }) });
+    onModeChange && onModeChange(mode);
+  };
+  const keys = keymap.of([
+    { key: 'Mod-e', run: () => { setMode(view.state.field(modeField) === 'write' ? 'edit' : 'write'); return true; } },
+    { key: 'Mod-b', run: v => wrap(v, '**', '**') },
+    { key: 'Mod-i', run: v => wrap(v, '_', '_') },
+    { key: 'Mod-k', run: v => wrap(v, '[', ']()', 2) },
+    indentWithTab,
+    ...searchKeymap, ...historyKeymap, ...defaultKeymap,
+  ]);
+  view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: text,
+      extensions: [
+        modeField, keys, history(), drawSelection(), search({ top: true }),
+        markdown({ base: markdownLanguage }), EditorView.lineWrapping,
+        placeholder('Start writing…'),
+        markdownLook, focusMode, analysis, typewriter,
+        EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'sentences' }),
+        EditorView.updateListener.of(u => { if (u.docChanged) onChange(u.state.doc.toString()); }),
+      ],
+    }),
+  });
+  return {
+    view,
+    setMode,
+    get mode() { return view.state.field(modeField); },
+    getText: () => view.state.doc.toString(),
+    focus: () => view.focus(),
+    destroy: () => view.destroy(),
+  };
+}

@@ -25,6 +25,7 @@ async function fresh(opts = {}) {
   const ctx = await browser.newContext(opts);
   await ctx.addInitScript(SEED);
   const page = await ctx.newPage();
+  page.setDefaultTimeout(5000);
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
   return { ctx, page };
@@ -87,6 +88,69 @@ check('noOldDbNoCrash', async ({ page }) => {
   const names = await page.evaluate(async () => (await indexedDB.databases()).map(d => d.name));
   assert(!names.includes('notes-app'), 'created notes-app: ' + names);
   assert(!page.errors.length, page.errors.join('; '));
+});
+
+/* ---------- Task 5: editor, Write and Edit ---------- */
+const MOD = 'Control';   // the app accepts ⌘ or Ctrl; CodeMirror maps Mod to Ctrl on Linux
+const editor = async page => { await boot(page); await page.click('.cm-content'); };
+const editorText = page => page.evaluate(() => document.querySelector('.cm-content').innerText);
+check('typesAndPersists', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Hello world. Second one.');
+  await page.waitForTimeout(700); await boot(page);
+  assert((await editorText(page)).includes('Hello world. Second one.'), 'text lost: ' + await editorText(page));
+});
+check('focusFadesOtherSentences', async ({ page }) => {
+  await editor(page); await page.keyboard.type('First one. Second one. Third one.');
+  await page.waitForTimeout(100);
+  const faded = await page.evaluate(() => [...document.querySelectorAll('.cm-unfocused')].map(e => e.textContent).join(''));
+  assert(faded.includes('First one.') && faded.includes('Second one.'), 'not faded: ' + JSON.stringify(faded));
+  assert(!faded.includes('Third'), 'current sentence faded: ' + JSON.stringify(faded));
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'not in write moment');
+});
+check('typewriterCentres', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await editor(page);
+  for (let i = 0; i < 60; i++) { await page.keyboard.type('Line ' + i); await page.keyboard.press('Enter'); }
+  await page.keyboard.type('Here.'); await page.waitForTimeout(250);
+  const off = await page.evaluate(() => { const r = window.getSelection().getRangeAt(0).getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - innerHeight / 2) / innerHeight; });
+  assert(off < 0.1, 'cursor line is ' + (off * 100).toFixed(1) + '% from centre');
+});
+check('markdownMarksFaded', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Title\n\nSome **strong** text');
+  await page.waitForTimeout(150);
+  const marks = await page.evaluate(() => [...document.querySelectorAll('.cm-md-mark')].map(e => e.textContent.trim()));
+  assert(marks.includes('#') && marks.includes('**'), 'marks: ' + JSON.stringify(marks));
+});
+check('editModeColours', async ({ page }) => {
+  await editor(page); await page.keyboard.type('This is basically fine and the dog runs well.');
+  await page.keyboard.press(MOD + '+KeyE'); await page.waitForTimeout(400);
+  assert(await page.evaluate(() => document.body.classList.contains('moment-edit')), 'not in edit moment');
+  assert(await page.$('.cm-pos-verb'), 'no verb colour');
+  const filler = await page.evaluate(() => [...document.querySelectorAll('.cm-issue-filler')].map(e => e.textContent).join('|'));
+  assert(filler.includes('basically'), 'filler: ' + filler);
+  assert(!(await page.$('.cm-unfocused')), 'focus fading still on in edit');
+  const status = await page.textContent('#status');
+  assert(/\d+ words · \d+ min/.test(status), 'status: ' + status);
+  await page.keyboard.press(MOD + '+KeyE'); await page.waitForTimeout(100);
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'did not go back to write');
+});
+check('wrapKeys', async ({ page }) => {
+  await editor(page); await page.keyboard.type('make bold');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press(MOD + '+KeyB');
+  assert((await editorText(page)).includes('make **bold**'), 'got ' + await editorText(page));
+  await page.keyboard.type(' and '); await page.keyboard.press(MOD + '+KeyK'); await page.keyboard.type('url');
+  assert((await editorText(page)).includes('[](url)'), 'link: ' + await editorText(page));
+});
+check('longDocEditStaysFast', async ({ page }) => {
+  await editor(page);
+  const para = 'The strategy is basically simple and the team runs it quietly every single week. ';
+  await page.keyboard.insertText(Array.from({ length: 700 }, () => para).join('\n\n'));
+  await page.keyboard.press(MOD + '+KeyE'); await page.waitForTimeout(500);
+  const t0 = Date.now();
+  for (let i = 0; i < 50; i++) await page.keyboard.type('x');
+  const ms = Date.now() - t0;
+  assert(ms < 1500, '50 keys took ' + ms + ' ms');
 });
 
 /* ---------- run ---------- */

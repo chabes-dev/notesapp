@@ -1,1 +1,57 @@
-/* replaced in Task 5 */
+@font-face { font-family: 'Duo'; src: url('./fonts/iAWriterDuoS-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Duo'; src: url('./fonts/iAWriterDuoS-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Duo'; src: url('./fonts/iAWriterDuoS-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Duo'; src: url('./fonts/iAWriterDuoS-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: block; }
+
+:root {
+  --paper: #F7F5F0;
+  --ink: #26251F;
+  --soft: #8E897E;        /* faded marks, secondary text */
+  --fade: #C9C4B9;        /* out-of-focus text in Write */
+  --accent: #2F7FA6;      /* cursor, selection tint: iA blue */
+  --select: #CFE3EE;
+  --noun: #A8543A; --verb: #2F6F9F; --adj: #8A6A2A; --adv: #7A4E8F; --conj: #3E7F5A;
+  --issue: #B88A2E;
+  --size: clamp(17px, 1.05vw + 8px, 22px);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 400 var(--size)/1.65 'Duo', ui-monospace, monospace; -webkit-font-smoothing: antialiased; overflow: hidden; }
+
+#editor { position: fixed; inset: 0; }
+#editor .cm-editor { height: 100%; background: transparent; outline: none; }
+#editor .cm-scroller { font-family: inherit; line-height: inherit; overflow-y: auto; }
+#editor .cm-content { max-width: 64ch; margin: 0 auto; padding: 50vh 24px; caret-color: var(--accent); }
+#editor .cm-line { padding: 0; }
+#editor .cm-cursor { border-left: 3px solid var(--accent); }
+#editor .cm-selectionBackground, #editor .cm-focused .cm-selectionBackground { background: var(--select) !important; }
+#editor .cm-placeholder { color: var(--fade); }
+body.moment-edit #editor .cm-content { padding-top: 12vh; padding-bottom: 30vh; }
+
+/* Markdown, visible but quiet */
+.cm-md-mark { color: var(--soft); }
+.cm-md-heading { font-weight: 700; }
+.cm-md-strong { font-weight: 700; }
+.cm-md-em { font-style: italic; }
+.cm-md-strike { text-decoration: line-through; text-decoration-color: var(--soft); }
+.cm-md-code { color: #5D584E; }
+
+/* Write: one sentence in focus */
+.cm-unfocused, .cm-unfocused * { color: var(--fade) !important; transition: color .12s; }
+
+/* Edit: syntax and style */
+.cm-pos-noun { color: var(--noun); }
+.cm-pos-verb { color: var(--verb); }
+.cm-pos-adj { color: var(--adj); }
+.cm-pos-adv { color: var(--adv); }
+.cm-pos-conj { color: var(--conj); }
+.cm-issue-filler, .cm-issue-cliche, .cm-issue-redundancy { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; text-decoration-color: color-mix(in srgb, var(--issue) 70%, transparent); }
+.cm-issue-filler { text-decoration-style: dotted; }
+.cm-issue-redundancy { text-decoration-style: dashed; }
+
+#status { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 24px 14px; text-align: center; font-size: 13px; letter-spacing: .02em; color: var(--soft); background: linear-gradient(to top, var(--paper) 60%, transparent); opacity: 0; pointer-events: none; transition: opacity .2s; }
+body.moment-edit #status { opacity: 1; }
+
+/* search panel (⌘F inside a document) */
+.cm-panels { background: var(--paper) !important; border-color: var(--fade) !important; font: 13px/1.4 'Duo', monospace; color: var(--ink); }
+.cm-panels input, .cm-panels button { font: inherit; }
