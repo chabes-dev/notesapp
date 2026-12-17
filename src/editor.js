@@ -198,6 +198,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', onC
     replaceText,
     get selection() { const r = view.state.selection.main; return { anchor: r.anchor, head: r.head }; },
     get mode() { return view.state.field(modeField); },
+    jump: pos => { const p = Math.max(0, Math.min(view.state.doc.length, pos)); view.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: 'center' }) }); view.focus(); },
     format: kind => { FORMATS[kind] && FORMATS[kind](view); view.focus(); },
     getText: () => view.state.doc.toString(),
     focus: () => view.focus(),

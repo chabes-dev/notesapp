@@ -436,6 +436,84 @@ check('previewNeedsWidth', async ({ page }) => {
   assert((await page.textContent('#toast')).includes('wider'), 'no hint: ' + await page.textContent('#toast'));
 });
 
+/* ---------- A: stats, strikethrough, window title, {{TOC}} ---------- */
+check('statsBar', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Title\n\nOne two three. Four five!\n\n- [x] done thing\n[ ] open thing');
+  await page.keyboard.press(MOD + '+e'); await page.waitForTimeout(400);
+  const t = await page.textContent('#status .count');
+  for (const bit of ['characters', 'without spaces', '10 words', '5 sentences', 'reading', '1 of 2 tasks']) assert(t.includes(bit), `stats missing “${bit}”: ` + t);
+});
+check('styleCheckStrikes', async ({ page }) => {
+  await editor(page); await page.keyboard.type('It was basically fine.');
+  await page.keyboard.press(MOD + '+e'); await page.waitForTimeout(400);
+  const d = await page.evaluate(() => getComputedStyle(document.querySelector('[class*="cm-issue-"]')).textDecorationLine);
+  assert(d.includes('line-through'), 'style issue decoration: ' + d);
+});
+check('windowTitleIsDocTitle', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Hello there\n\nBody.'); await page.waitForTimeout(300);
+  assert(await page.title() === 'Hello there', 'title: ' + await page.title());
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  assert(await page.title() === 'Writer', 'library title: ' + await page.title());
+});
+check('tocInRead', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# T\n\n{{TOC}}\n\n## One\n\nText.\n\n## Two\n\nMore.');
+  await page.keyboard.press(MOD + '+r'); await settle(page);
+  const links = await page.evaluate(() => [...document.querySelectorAll('#read nav.toc a')].map(a => a.getAttribute('href')));
+  assert(JSON.stringify(links) === '["#one","#two"]', 'toc: ' + links);
+  await page.click('#read nav.toc a[href="#two"]'); await settle(page);
+  assert(!page.url().includes('#'), 'url changed: ' + page.url());
+});
+
+/* ---------- B: library sidebar, folders, ⌘M, outline ---------- */
+const store = page => page.evaluate(() => window.__readStore('writer', 'docs'));
+const folderRows = page => page.evaluate(() => [...document.querySelectorAll('#library .row.folder .fname')].map(e => e.textContent));
+const moveTo = async (page, name) => { await page.keyboard.press(MOD + '+m'); await settle(page); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); };
+check('moveIntoFolder', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Idea one draft'); await page.waitForTimeout(500);
+  await moveTo(page, 'Idea');
+  assert((await store(page)).find(d => d.text.startsWith('Idea one')).folder === 'Idea', 'not moved');
+  assert(await page.evaluate(() => document.activeElement.classList.contains('cm-content')), 'focus not back in editor');
+  await page.keyboard.press(MOD + '+n'); await page.keyboard.type('Idea two draft'); await page.waitForTimeout(600);
+  assert((await store(page)).find(d => d.text.startsWith('Idea two')).folder === 'Idea', '⌘N did not stay in the folder');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  // the library opens inside the current doc's folder
+  assert(JSON.stringify((await rows(page)).sort()) === '["Idea one draft","Idea two draft"]', 'in folder: ' + await rows(page));
+  await page.keyboard.press('Escape'); await settle(page);                    // up to the top
+  assert(JSON.stringify(await folderRows(page)) === '["Idea"]', 'folders: ' + await folderRows(page));
+  assert(!(await rows(page)).length, 'loose docs at top: ' + await rows(page));
+  await page.keyboard.press('Enter'); await settle(page);                     // into Idea again
+  assert((await rows(page)).length === 2, 'enter folder: ' + await rows(page));
+  await page.keyboard.press(MOD + '+m'); await settle(page); await page.keyboard.press('Enter'); await page.waitForTimeout(500);   // empty name: out of the folder
+  const loose = (await store(page)).filter(d => !d.folder).length;
+  assert(loose === 1, 'move out: ' + loose);
+});
+check('libraryFilterSearchesAllFolders', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Hidden in folder'); await page.waitForTimeout(500);
+  await moveTo(page, 'Deep');
+  await page.keyboard.press(MOD + '+w'); await settle(page);
+  await page.keyboard.press('Escape'); await settle(page);
+  await page.keyboard.type('hidden'); await settle(page);
+  assert(JSON.stringify(await rows(page)) === '["Hidden in folder"]', 'filter: ' + await rows(page));
+});
+check('outlineJumpsToHeading', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Book\n\nIntro.\n\n## Middle part\n\nMiddle text.\n\n## End part\n\nEnd text.'); await page.waitForTimeout(500);
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  const heads = await page.evaluate(() => [...document.querySelectorAll('#library .row.heading .htext')].map(e => e.textContent));
+  assert(JSON.stringify(heads) === '["Middle part","End part"]', 'outline: ' + heads);
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await settle(page);
+  await page.keyboard.type('X');
+  assert((await editorText(page)).includes('\nX## Middle part'), 'cursor not at heading: ' + JSON.stringify(await editorText(page)));
+});
+check('sidebarOnWideScreens', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await editor(page); await page.keyboard.type('Visible beside'); await page.keyboard.press(MOD + '+0'); await settle(page);
+  const lib = await page.evaluate(() => document.querySelector('#library').getBoundingClientRect().width);
+  assert(lib < 500, 'library not a sidebar: ' + lib);
+  assert(await page.isVisible('.cm-content'), 'editor hidden behind library');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  assert(!(await libOpen(page)), '⌘0 did not close the sidebar');
+});
+
 /* ---------- run ---------- */
 const only = process.argv.slice(2);
 let failed = 0;

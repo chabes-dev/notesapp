@@ -50,6 +50,21 @@ const plain = text => String(text || '')
   .replace(/[*_~`]+/g, '');
 
 export function stats(text) {
-  const words = (plain(text).match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
-  return { words, minutes: Math.ceil(words / 230) };
+  const p = plain(text);
+  const words = (p.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
+  const lines = p.split('\n').map(l => l.trim()).filter(Boolean);
+  let sentences = 0;
+  for (const line of lines) {
+    for (let pos = 0; pos < line.length;) {
+      const r = sentenceAt(line, pos);
+      if (/[\p{L}\p{N}]/u.test(line.slice(r.from, r.to))) sentences++;
+      pos = Math.max(r.to, pos) + 1;
+      while (pos < line.length && /\s/.test(line[pos])) pos++;
+    }
+  }
+  const chars = lines.join('').length;
+  const charsNoSpace = lines.join('').replace(/\s+/g, '').length;
+  const marks = String(text || '').match(/^\s*[-*+]\s+\[[ xX]\]/gm) || [];
+  const tasks = { done: marks.filter(m => /x/i.test(m)).length, total: marks.length };
+  return { words, minutes: Math.ceil(words / 230), seconds: Math.round(words / 230 * 60), chars, charsNoSpace, sentences, tasks };
 }

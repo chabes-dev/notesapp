@@ -8,7 +8,7 @@ import { stats, titleOf } from './text.js';
 import { detectLang } from './analyze.js';
 import { renderRead } from './read.js';
 import { zipSync, strToU8 } from 'fflate';
-import { showLibrary, refreshLibrary, wireLibrary } from './library.js';
+import { showLibrary, refreshLibrary, wireLibrary, selectedDoc, currentFolder } from './library.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -17,8 +17,10 @@ const bc = 'BroadcastChannel' in window ? new BroadcastChannel('writer') : null;
 const announce = d => { try { bc && bc.postMessage({ t: 'doc', doc: d }); } catch {} };
 let lastKey = 0;
 
+function setTitle() { document.title = S.doc && S.editor && !document.body.classList.contains('moment-library') ? titleOf(S.editor.getText()) : 'Writer'; }
 function setMoment(m) {
   document.body.className = document.body.className.replace(/\bmoment-\w+/g, '').trim() + ' moment-' + m;
+  setTitle();
 }
 
 /* ---------- saving ---------- */
@@ -76,15 +78,20 @@ function updateStatus() {
   S.statTimer = setTimeout(() => {
     if (!S.editor) return;
     if (!$('#status .count')) renderStatus();
-    const { words, minutes } = stats(S.editor.getText());
-    $('#status .count').textContent = `${words} words · ${minutes} min`;
+    const st = stats(S.editor.getText()), n = x => x.toLocaleString();
+    const time = `${Math.floor(st.seconds / 60)}:${String(st.seconds % 60).padStart(2, '0')}`;
+    $('#status .count').innerHTML = [
+      `<span class="wide">${n(st.chars)} characters</span>`, `<span class="wide">${n(st.charsNoSpace)} without spaces</span>`,
+      `<span>${n(st.words)} words</span>`, `<span>${n(st.sentences)} sentences</span>`, `<span>${time} reading</span>`,
+      st.tasks.total ? `<span>${st.tasks.done} of ${st.tasks.total} tasks</span>` : '',
+    ].filter(Boolean).join('<i> · </i>');
   }, 150);
 }
 
 /* ---------- documents ---------- */
-function newDoc() {
+function newDoc(folder = null) {
   const now = Date.now();
-  const d = { id: uid(), text: '', created: now, updated: now, lang: null, folder: null, deleted: 0 };
+  const d = { id: uid(), text: '', created: now, updated: now, lang: null, folder, deleted: 0 };
   S.docs.set(d.id, d);
   return d;
 }
@@ -113,8 +120,65 @@ async function closeDoc() {
 async function showLib() {
   if (S.editor) await saveNow();
   setMoment('library');
-  showLibrary(allDocs(), { selectedId: S.doc ? S.doc.id : undefined, onOpen: openById, onTrash: trashDoc });
+  showLibrary(allDocs(), { currentId: S.doc ? S.doc.id : null, folder: S.doc ? S.doc.folder || null : undefined, onOpen: openById, onTrash: trashDoc, onHeading: openHeading });
 }
+// ⌘0 again: back to the text, if there is one.
+function toggleLib() {
+  if (document.body.classList.contains('moment-library') && S.doc && S.editor) { setMoment(S.editor.mode); S.editor.focus(); }
+  else showLib();
+}
+async function openHeading(id, pos) {
+  if (!(S.doc && S.doc.id === id && S.editor)) await openById(id);
+  else { setMoment(S.editor.mode); }
+  S.editor.jump(pos);
+}
+
+// ⌘M: move a document to a folder. Type a name (new or existing); empty takes it out of its folder.
+let moveTarget = null, moveSel = 0;
+function folderNames() {
+  const f = new Map();
+  for (const d of allDocs()) if (!d.deleted && d.folder) f.set(d.folder, Math.max(f.get(d.folder) || 0, d.updated));
+  return [...f.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+function moveOptions() {
+  const q = $('#move input').value.trim(), nq = q.toLowerCase(), d = S.docs.get(moveTarget);
+  const opts = folderNames().filter(n => n.toLowerCase().includes(nq) && n !== (d && d.folder)).map(n => ({ name: n, label: n }));
+  if (q && !opts.some(o => o.name.toLowerCase() === nq)) opts.push({ name: q.slice(0, 60), label: `New folder “${q.slice(0, 60)}”` });
+  if (!q && d && d.folder) opts.unshift({ name: null, label: 'No folder' });
+  return opts;
+}
+function renderMove() {
+  const opts = moveOptions(); moveSel = Math.max(0, Math.min(moveSel, opts.length - 1));
+  $('#move .opts').innerHTML = opts.map((o, i) => `<div class="opt${i === moveSel ? ' sel' : ''}" data-i="${i}">${o.label.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</div>`).join('');
+}
+function openMove() {
+  const inLib = document.body.classList.contains('moment-library');
+  moveTarget = inLib ? selectedDoc() : S.doc && S.doc.id;
+  if (!moveTarget || document.body.classList.contains('moment-read')) return;
+  const box = $('#move'); box.hidden = false; moveSel = 0;
+  const input = $('#move input'); input.value = ''; renderMove(); input.focus();
+}
+function closeMove() {
+  $('#move').hidden = true; moveTarget = null;
+  if (document.body.classList.contains('moment-library')) $('#library input').focus(); else if (S.editor) S.editor.focus();
+}
+async function applyMove(name) {
+  const d = S.docs.get(moveTarget); closeMove();
+  if (!d) return;
+  d.folder = name || null; d.updated = Date.now();
+  if (!isBlank(d)) { await store.put(d); announce(d); }
+  if (document.body.classList.contains('moment-library')) refreshLibrary(allDocs(), d.id);
+  toast(name ? `Moved to “${name}”` : 'Moved out of its folder');
+}
+$('#move input').addEventListener('input', () => { moveSel = 0; renderMove(); });
+$('#move input').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeMove(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); moveSel += e.key === 'ArrowDown' ? 1 : -1; renderMove(); }
+  else if (e.key === 'Enter') { e.preventDefault(); const o = moveOptions()[moveSel]; applyMove(o ? o.name : null); }
+});
+$('#move .opts').addEventListener('pointerdown', e => { const o = e.target.closest('.opt'); if (o) { e.preventDefault(); applyMove(moveOptions()[+o.dataset.i].name); } });
+$('#move').addEventListener('pointerdown', e => { if (e.target.id === 'move') closeMove(); });
 async function openById(id) {
   const d = (await store.get(id)) || S.docs.get(id); if (!d) return;
   S.docs.set(d.id, d);
@@ -172,8 +236,10 @@ function toggleSplit() {
 // ⇧⌘E: every document as a .md file in one zip — the safety net.
 function exportAll() {
   const files = {}, used = new Set();
+  const clean = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '').trim().slice(0, 80);
   for (const d of allDocs().filter(d => !d.deleted && !isBlank(d)).sort((a, b) => b.updated - a.updated)) {
-    const base = titleOf(d.text).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '').trim().slice(0, 80) || 'Untitled';
+    const dir = d.folder ? (clean(d.folder) || 'Folder') + '/' : '';
+    const base = dir + (clean(titleOf(d.text)) || 'Untitled');
     let name = base, n = 2;
     while (used.has(name.toLowerCase())) name = `${base} ${n++}`;
     used.add(name.toLowerCase());
@@ -190,7 +256,7 @@ function exportAll() {
 
 // ⌘/: the keys, and nothing else.
 const KEYS = [
-  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library', '⌘0'], ['New document', '⌘N'],
+  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⌘M'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
   ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
@@ -211,7 +277,11 @@ function toggleFullscreen() {
   else document.documentElement.requestFullscreen().catch(() => {});
 }
 
-async function newDocNow() { await closeDoc(); await openDoc(newDoc()); }
+// ⌘N: a new document in the same folder: the one open in the Library, or the open document's.
+async function newDocNow() {
+  const folder = document.body.classList.contains('moment-library') ? currentFolder() : (S.doc && S.doc.folder) || null;
+  await closeDoc(); await openDoc(newDoc(folder));
+}
 
 async function openDoc(d, mode = 'write') {
   if (S.doc && S.doc !== d) await closeDoc(); else await saveNow();
@@ -225,7 +295,7 @@ async function openDoc(d, mode = 'write') {
     parent: $('#editor'),
     text: d.text,
     cursor,
-    onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); clearTimeout(S.previewTimer); S.previewTimer = setTimeout(renderPreview, 250); },
+    onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); clearTimeout(S.previewTimer); S.previewTimer = setTimeout(renderPreview, 250); setTitle(); },
     onModeChange: m => { setMoment(m); if (m === 'edit') updateStatus(); },
     focusUnit: (() => { try { return localStorage.getItem('focusUnit'); } catch { return null; } })(),
     onFocusUnitChange: u => { try { localStorage.setItem('focusUnit', u); } catch {} toast(u === 'paragraph' ? 'Focus: paragraph' : 'Focus: sentence'); },
@@ -266,13 +336,15 @@ window.addEventListener('keydown', e => {
   const mod = e.metaKey || e.ctrlKey;
   if (e.key === 'Escape' && !$('#keys').hidden) { e.preventDefault(); e.stopPropagation(); closeKeys(); return; }
   if (e.key === 'Escape' && document.body.classList.contains('moment-read')) { e.preventDefault(); leaveRead(); return; }
+  if (!$('#move').hidden) return;
   if (!mod || e.altKey) return;
   const go = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
   const inLib = document.body.classList.contains('moment-library');
   if (e.code === 'KeyF' && e.ctrlKey && e.metaKey) go(toggleFullscreen);
   else if (e.code === 'KeyE' && e.shiftKey) go(exportAll);
   else if (e.code === 'Slash') go(toggleKeys);
-  else if (e.code === 'Digit0' && !e.shiftKey) go(showLib);
+  else if (e.code === 'Digit0' && !e.shiftKey) go(toggleLib);
+  else if (e.code === 'KeyM' && !e.shiftKey) go(openMove);
   else if (e.code === 'KeyN' && !e.shiftKey) go(newDocNow);
   else if (e.code === 'KeyW' && !e.shiftKey) go(async () => { if (!inLib) { await closeDoc(); showLib(); } });
   else if (e.code === 'KeyR' && !e.shiftKey) go(toggleRead);
@@ -282,6 +354,14 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
   else if (/^Digit[1-5]$/.test(e.code) && !e.shiftKey && document.body.classList.contains('moment-edit')) go(() => setFilter(POS[+e.code.slice(5) - 1][0]));
 }, true);
+
+// {{TOC}} links scroll inside Read or Preview instead of changing the address.
+for (const sel of ['#read', '#preview']) $(sel).addEventListener('click', e => {
+  const a = e.target.closest('a[href^="#"]'); if (!a) return;
+  e.preventDefault();
+  const t = $(sel).querySelector('[id="' + CSS.escape(decodeURIComponent(a.getAttribute('href').slice(1))) + '"]');
+  if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
 
 // Taps on the filter pills and the touch format bar must not steal the editor's focus.
 for (const sel of ['#status', '#fmt']) $(sel).addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });

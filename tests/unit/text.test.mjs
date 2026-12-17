@@ -36,13 +36,27 @@ test('untitled', () => {
   assert.equal(titleOf('#  \n\n'), 'Untitled');
 });
 test('statsCounts', () => {
-  assert.deepEqual(stats('# A b\n\n**c** d'), { words: 4, minutes: 1 });
-  assert.deepEqual(stats(''), { words: 0, minutes: 0 });
-  assert.deepEqual(stats('- [ ] task one\n> quote'), { words: 3, minutes: 1 });
+  const wm = t => { const { words, minutes } = stats(t); return { words, minutes }; };
+  assert.deepEqual(wm('# A b\n\n**c** d'), { words: 4, minutes: 1 });
+  assert.deepEqual(wm(''), { words: 0, minutes: 0 });
+  assert.deepEqual(wm('- [ ] task one\n> quote'), { words: 3, minutes: 1 });
   assert.equal(stats('w '.repeat(461)).minutes, 3);
 });
 
 test('noIsNotAbbreviation', () => {
   assert.equal(at('I said no. Then I left.', 'Then'), 'Then I left.');
   assert.equal(at('Turn left at 1st. Main road.', 'Main'), 'Main road.');
+});
+
+test('stats: characters, sentences, reading time, tasks', () => {
+  const s = stats('# Title\n\nOne two three. Four five!\n\n- [x] done thing\n- [ ] open thing\n');
+  assert.equal(s.words, 10);
+  assert.equal(s.sentences, 5);           // Title · One two three. · Four five! · done thing · open thing
+  assert.deepEqual(s.tasks, { done: 1, total: 2 });
+  assert.equal(s.chars, 'TitleOne two three. Four five!done thingopen thing'.length);
+  assert.equal(s.charsNoSpace, 'TitleOnetwothree.Fourfive!donethingopenthing'.length);
+  assert.equal(s.seconds, Math.round(10 / 230 * 60));
+});
+test('stats: abbreviations do not end sentences', () => {
+  assert.equal(stats('Dr. Silva arrived. He sat.').sentences, 2);
 });
