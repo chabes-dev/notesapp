@@ -60,12 +60,24 @@ async function resync() {                     // after sleep, or a message this 
 }
 function scheduleSave() { clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveNow, 400); }
 
+// Edit's footer: the parts-of-speech filter (⌘1–⌘5, or tap) and the counts.
+const POS = [['noun', 'Nouns', 'Noun'], ['verb', 'Verbs', 'Verb'], ['adj', 'Adjectives', 'Adj'], ['adv', 'Adverbs', 'Adv'], ['conj', 'Conjunctions', 'Conj']];
+function setFilter(pos) {
+  if (pos && document.body.dataset.pos !== pos) document.body.dataset.pos = pos;
+  else delete document.body.dataset.pos;
+  for (const p of document.querySelectorAll('#status .pill')) p.classList.toggle('on', (p.dataset.pos || '') === (document.body.dataset.pos || ''));
+}
+function renderStatus() {
+  const pills = [['', 'All', 'All'], ...POS].map(([k, label, short]) => `<button class="pill${(document.body.dataset.pos || '') === k ? ' on' : ''}" data-pos="${k}" tabindex="-1"><span class="full">${label}</span><span class="short">${short}</span></button>`).join('');
+  $('#status').innerHTML = `<div class="pills">${pills}</div><div class="count"></div>`;
+}
 function updateStatus() {
   clearTimeout(S.statTimer);
   S.statTimer = setTimeout(() => {
     if (!S.editor) return;
+    if (!$('#status .count')) renderStatus();
     const { words, minutes } = stats(S.editor.getText());
-    $('#status').textContent = `${words} words · ${minutes} min`;
+    $('#status .count').textContent = `${words} words · ${minutes} min`;
   }, 150);
 }
 
@@ -155,7 +167,7 @@ const KEYS = [
   ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library', '⌘0'], ['New document', '⌘N'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
-  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
+  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
 ];
 function toggleKeys() {
   const k = $('#keys');
@@ -189,6 +201,8 @@ async function openDoc(d, mode = 'write') {
     cursor,
     onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); },
     onModeChange: m => { setMoment(m); if (m === 'edit') updateStatus(); },
+    focusUnit: (() => { try { return localStorage.getItem('focusUnit'); } catch { return null; } })(),
+    onFocusUnitChange: u => { try { localStorage.setItem('focusUnit', u); } catch {} toast(u === 'paragraph' ? 'Focus: paragraph' : 'Focus: sentence'); },
   });
   if (mode !== 'write') S.editor.setMode(mode);
   setMoment(S.editor.mode);
@@ -237,7 +251,18 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyP' && !e.shiftKey && document.body.classList.contains('moment-read')) go(() => window.print());
   else if (e.code === 'KeyZ' && !e.shiftKey && inLib && undo) { const u = undo; undo = null; go(u); }
   else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
+  else if (/^Digit[1-5]$/.test(e.code) && !e.shiftKey && document.body.classList.contains('moment-edit')) go(() => setFilter(POS[+e.code.slice(5) - 1][0]));
 }, true);
+
+// Taps on the filter pills and the touch format bar must not steal the editor's focus.
+for (const sel of ['#status', '#fmt']) $(sel).addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+$('#status').addEventListener('click', e => { const b = e.target.closest('.pill'); if (b) setFilter(b.dataset.pos); });
+$('#fmt').addEventListener('click', e => { const b = e.target.closest('button'); if (b && S.editor) S.editor.format(b.dataset.f); });
+// Keep the touch bar on top of the on-screen keyboard.
+if (window.visualViewport) {
+  const place = () => document.documentElement.style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px');
+  visualViewport.addEventListener('resize', place); visualViewport.addEventListener('scroll', place);
+}
 function rememberCursor() {                 // a reload (update, or ⌘R in the browser) puts you back where you were
   try { if (S.doc && S.editor) sessionStorage.setItem('cursor', JSON.stringify({ id: S.doc.id, ...S.editor.selection })); } catch {}
 }

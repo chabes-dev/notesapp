@@ -16,6 +16,13 @@ const modeField = StateField.define({
   update: (v, tr) => { for (const e of tr.effects) if (e.is(setModeFx)) v = e.value; return v; },
 });
 
+// Focus unit: the sentence (default) or the paragraph, flipped with ⌘D.
+const setUnitFx = StateEffect.define();
+const unitField = StateField.define({
+  create: () => 'sentence',
+  update: (v, tr) => { for (const e of tr.effects) if (e.is(setUnitFx)) v = e.value; return v; },
+});
+
 /* ---------- faded Markdown marks + semantic styling (both moments) ---------- */
 const MARKS = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'ListMark', 'QuoteMark', 'LinkMark', 'URL', 'StrikethroughMark', 'TaskMarker', 'CodeInfo', 'HorizontalRule']);
 const STYLE = { StrongEmphasis: 'cm-md-strong', Emphasis: 'cm-md-em', Strikethrough: 'cm-md-strike', InlineCode: 'cm-md-code', FencedCode: 'cm-md-code' };
@@ -44,9 +51,8 @@ const markdownLook = ViewPlugin.fromClass(class {
 const fade = Decoration.mark({ class: 'cm-unfocused' });
 function focusDecos(view) {
   if (view.state.field(modeField) !== 'write') return Decoration.none;
-  const { state } = view, head = state.selection.main.head, line = state.doc.lineAt(head);
-  const s = sentenceAt(line.text, head - line.from);
-  const a = line.from + s.from, b = line.from + s.to;
+  const { state } = view, head = state.selection.main.head;
+  const [a, b] = state.field(unitField) === 'paragraph' ? paragraphAt(state.doc, head) : sentenceRange(state.doc, head);
   const out = [];
   for (const { from, to } of view.visibleRanges) {
     if (from < Math.min(a, to)) out.push(fade.range(from, Math.min(a, to)));
@@ -54,9 +60,21 @@ function focusDecos(view) {
   }
   return Decoration.set(out, true);
 }
+function sentenceRange(doc, pos) {
+  const line = doc.lineAt(pos), s = sentenceAt(line.text, pos - line.from);
+  return [line.from + s.from, line.from + s.to];
+}
+// A paragraph is the run of non-blank lines around the cursor.
+function paragraphAt(doc, pos) {
+  let first = doc.lineAt(pos), last = first;
+  if (!first.text.trim()) return [first.from, first.to];
+  while (first.number > 1 && doc.line(first.number - 1).text.trim()) first = doc.line(first.number - 1);
+  while (last.number < doc.lines && doc.line(last.number + 1).text.trim()) last = doc.line(last.number + 1);
+  return [first.from, last.to];
+}
 const focusMode = ViewPlugin.fromClass(class {
   constructor(v) { this.decorations = focusDecos(v); }
-  update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some(t => t.effects.some(e => e.is(setModeFx)))) this.decorations = focusDecos(u.view); }
+  update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some(t => t.effects.some(e => e.is(setModeFx) || e.is(setUnitFx)))) this.decorations = focusDecos(u.view); }
 }, { decorations: v => v.decorations });
 
 // Typewriter: in Write, every edit or cursor move keeps the cursor line at the vertical centre.
@@ -108,7 +126,30 @@ function wrap(view, before, after, cursorInAfter = 0) {
   return true;
 }
 
-export function createEditor({ parent, text, cursor, onChange, onModeChange }) {
+/* ---------- line formats for the touch bar: heading cycles #→##→###→none; list and quote toggle ---------- */
+function linePrefix(view, kind) {
+  const { state } = view, lines = new Set();
+  for (const r of state.selection.ranges) for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) lines.add(n);
+  const changes = [];
+  for (const n of lines) {
+    const line = state.doc.line(n), m = /^(#{1,6} |[-*+] |> )?/.exec(line.text)[0];
+    let next;
+    if (kind === 'heading') next = m.startsWith('#') ? (m.length < 4 ? '#'.repeat(m.length) + ' ' : '') : '# ';
+    else if (kind === 'list') next = m === '- ' || m === '* ' || m === '+ ' ? '' : '- ';
+    else if (kind === 'quote') next = m === '> ' ? '' : '> ';
+    else next = '';
+    changes.push({ from: line.from, to: line.from + m.length, insert: next });
+  }
+  const set = state.changes(changes);
+  view.dispatch({ changes: set, selection: state.selection.map(set, 1), userEvent: 'input' });
+  return true;
+}
+const FORMATS = {
+  bold: v => wrap(v, '**', '**'), italic: v => wrap(v, '_', '_'), strike: v => wrap(v, '~~', '~~'), link: v => wrap(v, '[', ']()', 2),
+  heading: v => linePrefix(v, 'heading'), list: v => linePrefix(v, 'list'), quote: v => linePrefix(v, 'quote'), body: v => linePrefix(v, 'body'),
+};
+
+export function createEditor({ parent, text, cursor, focusUnit = 'sentence', onChange, onModeChange, onFocusUnitChange }) {
   let view;
   const setMode = mode => {
     if (!view || view.state.field(modeField) === mode) return;
@@ -118,6 +159,7 @@ export function createEditor({ parent, text, cursor, onChange, onModeChange }) {
   };
   const keys = keymap.of([
     { key: 'Mod-e', run: () => { setMode(view.state.field(modeField) === 'write' ? 'edit' : 'write'); return true; } },
+    { key: 'Mod-d', run: v => { const u = v.state.field(unitField) === 'sentence' ? 'paragraph' : 'sentence'; v.dispatch({ effects: setUnitFx.of(u) }); onFocusUnitChange && onFocusUnitChange(u); return true; } },
     { key: 'Mod-b', run: v => wrap(v, '**', '**') },
     { key: 'Mod-i', run: v => wrap(v, '_', '_') },
     { key: 'Mod-k', run: v => wrap(v, '[', ']()', 2) },
@@ -129,7 +171,7 @@ export function createEditor({ parent, text, cursor, onChange, onModeChange }) {
     state: EditorState.create({
       doc: text,
       extensions: [
-        modeField, keys, history(), drawSelection(), search({ top: true }),
+        modeField, unitField.init(() => focusUnit === 'paragraph' ? 'paragraph' : 'sentence'), keys, history(), drawSelection(), search({ top: true }),
         markdown({ base: markdownLanguage }), EditorView.lineWrapping,
         placeholder('Start writing…'),
         markdownLook, focusMode, analysis, typewriter,
@@ -156,6 +198,7 @@ export function createEditor({ parent, text, cursor, onChange, onModeChange }) {
     replaceText,
     get selection() { const r = view.state.selection.main; return { anchor: r.anchor, head: r.head }; },
     get mode() { return view.state.field(modeField); },
+    format: kind => { FORMATS[kind] && FORMATS[kind](view); view.focus(); },
     getText: () => view.state.doc.toString(),
     focus: () => view.focus(),
     destroy: () => view.destroy(),

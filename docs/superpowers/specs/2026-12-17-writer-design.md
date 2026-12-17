@@ -9,7 +9,7 @@ The notes app turned into a notes app: lists, folders, panes, floating windows, 
 1. **No preferences.** No settings screen, no toggles, no themes, no font picker. It is how it is. The only switches: Full Screen and the Write / Edit / Read moment.
 2. **One sentence at a time.** While writing, only the current sentence is at full strength. One thought per sentence.
 3. **No mouse.** Everything has a key. The mouse works but is never required.
-4. **Markdown is the structure.** Headlines, lists, bold, italics and quotes come from typing Markdown. The marks stay visible but faded. No formatting menus or toolbars.
+4. **Markdown is the structure.** Headlines, lists, bold, italics and quotes come from typing Markdown. The marks stay visible but faded. No formatting menus or toolbars. Exception (2026-12-17): on touch screens only, a format bar above the keyboard (Body, #, list, quote, B, I, S, link) that types the same Markdown.
 5. **Pleasure.** Typography, rhythm and speed matter more than features.
 
 ## Goals
@@ -45,6 +45,8 @@ Side-by-side panes, floating windows (⌘N float, ⌥⌘N rewrite), folders and 
 | ↑ ↓ Return | Move and open in the library |
 | ⌘/ | Key cheat sheet |
 | ⌘B ⌘I ⌘K | Wrap selection in `**`, `_`, `[]()` (still Markdown, just faster) |
+| ⌘D | Focus unit: sentence ⇄ paragraph (remembered on this device) |
+| ⌘1–⌘5 (Edit) | Show only nouns, verbs, adjectives, adverbs or conjunctions; same key again shows all. Also pills in Edit's footer. |
 
 ## Data
 - New IndexedDB database `writer`, store `docs`: `{ id, text (Markdown), created, updated, lang, folder?, deleted }`. Title = first line, stripped of `#`.

@@ -50,8 +50,33 @@ body.moment-edit #editor .cm-content { padding-top: 12vh; padding-bottom: 30vh; 
 .cm-issue-filler { text-decoration-style: dotted; }
 .cm-issue-redundancy { text-decoration-style: dashed; }
 
-#status { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 24px 14px; text-align: center; font-size: 13px; letter-spacing: .02em; color: var(--soft); background: linear-gradient(to top, var(--paper) 60%, transparent); opacity: 0; pointer-events: none; transition: opacity .2s; }
+/* Syntax filter: only the chosen part of speech keeps its colour */
+body[data-pos] [class*="cm-pos-"] { color: var(--ink); }
+body[data-pos="noun"] .cm-pos-noun { color: var(--noun); }
+body[data-pos="verb"] .cm-pos-verb { color: var(--verb); }
+body[data-pos="adj"] .cm-pos-adj { color: var(--adj); }
+body[data-pos="adv"] .cm-pos-adv { color: var(--adv); }
+body[data-pos="conj"] .cm-pos-conj { color: var(--conj); }
+
+#status { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px 14px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; letter-spacing: .02em; color: var(--soft); background: linear-gradient(to top, var(--paper) 70%, transparent); opacity: 0; pointer-events: none; transition: opacity .2s; }
 body.moment-edit #status { opacity: 1; }
+body.moment-edit #status .pills { pointer-events: auto; }
+.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.pill { font: inherit; letter-spacing: inherit; border: 0; background: transparent; color: var(--soft); padding: 6px 10px; border-radius: 999px; cursor: pointer; }
+.pill.on { background: var(--ink); color: var(--paper); }
+.pill .short { display: none; }
+@media (max-width: 560px) { .pill .full { display: none; } .pill .short { display: inline; } .pill { padding: 9px 10px; } .pills { flex-wrap: nowrap; } }
+.pill[data-pos="noun"]:not(.on) { color: var(--noun); } .pill[data-pos="verb"]:not(.on) { color: var(--verb); }
+.pill[data-pos="adj"]:not(.on) { color: var(--adj); } .pill[data-pos="adv"]:not(.on) { color: var(--adv); } .pill[data-pos="conj"]:not(.on) { color: var(--conj); }
+
+/* Touch only: a format bar riding on the keyboard (Mac uses keys) */
+#fmt { display: none; }
+@media (pointer: coarse) {
+  body.moment-write #fmt, body.moment-edit #fmt { display: flex; position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 5; justify-content: space-around; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid #E4E4E4; }
+  #fmt button { font: 16px/1 'Duo', monospace; color: var(--ink); background: transparent; border: 0; min-width: 44px; height: 44px; border-radius: 8px; }
+  #fmt button:active { background: var(--select); }
+  #status { bottom: calc(var(--kb, 0px) + 52px + env(safe-area-inset-bottom)); }
+}
 
 /* search panel (⌘F inside a document) */
 .cm-panels { background: var(--paper) !important; border-color: var(--fade) !important; font: 13px/1.4 'Duo', monospace; color: var(--ink); }

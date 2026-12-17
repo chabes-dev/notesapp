@@ -6,7 +6,7 @@ Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his n
 1. **No preferences.** No settings, toggles, themes, font or size controls. It is how it is.
 2. **One sentence at a time** in Write.
 3. **No mouse needed.** Every action has a key.
-4. **Markdown is the structure**, visible but faded. No formatting menus or toolbars.
+4. **Markdown is the structure**, visible but faded. No formatting menus or toolbars — except a format bar on touch screens only (no keyboard there for ⌘B etc.); it just types Markdown.
 5. **Writing and editing are separate moments**: Write (focus, typewriter) → Edit (⌘E: parts of speech, style check, counts) → Read (⌘R: blog layout).
 
 ## How it ships
@@ -25,7 +25,7 @@ Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his n
 - `build.mjs` — esbuild bundle, inlines JS/CSS/fonts into `dist/index.html`, stamps the SW version.
 
 ## Keys (keep the ⌘/ sheet in `app.js` in sync)
-⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library · ⌘N New · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⇧⌘E Export all as .md zip · ⌘/ Keys.
+⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library · ⌘N New · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
 
 ## Data rules
 - Documents: `{ id, text (Markdown), created, updated, lang, folder, deleted, source? }`. Title = first line without `#`.

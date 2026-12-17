@@ -38,7 +38,7 @@ const docs = page => page.evaluate(() => window.__readStore('writer', 'docs'));
 const assert = (c, msg) => { if (!c) throw new Error(msg); };
 
 const checks = {};
-const check = (name, fn) => { checks[name] = fn; };
+const check = (name, fn, opts) => { fn.opts = opts; checks[name] = fn; };
 
 /* ---------- Task 2: storage and migration ---------- */
 const seed3 = async page => { await blank(page); await page.evaluate(n => window.__seedOld(n, [{ id: 'f1', name: 'Work' }]), [
@@ -351,12 +351,72 @@ check('reloadKeepsCursor', async ({ page }) => {
   assert((await editorText(page)).startsWith('Line one. X'), 'cursor moved: ' + JSON.stringify(await editorText(page)));
 });
 
+/* ---------- iA features: emphasis, paragraph focus, syntax filter, touch bar ---------- */
+const focused = page => page.evaluate(() => {
+  const out = []; const w = document.createTreeWalker(document.querySelector('.cm-content'), NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) if (!n.parentElement.closest('.cm-unfocused, .cm-placeholder')) out.push(n.textContent);
+  return out.join('').trim();
+});
+check('emphasisIsItalic', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Plain and *slanted* words.'); await settle(page);
+  const st = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-md-em')).fontStyle);
+  assert(st === 'italic', 'emphasis style: ' + st);
+});
+check('paragraphFocus', async ({ page }) => {
+  await editor(page); await page.keyboard.type('One. Two.\nThree.\n\nOther paragraph.');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp'); await page.keyboard.press('End'); await settle(page);
+  assert(await focused(page) === 'Two.', 'sentence focus: ' + await focused(page));
+  await page.keyboard.press(MOD + '+d'); await settle(page);
+  assert(await focused(page) === 'One. Two.Three.', 'paragraph focus: ' + await focused(page));
+  await page.waitForTimeout(600); await page.reload(); await page.waitForFunction(() => window.__ready === true); await settle(page);
+  assert((await focused(page)).startsWith('One. Two.'), 'paragraph focus not kept: ' + await focused(page));
+  await page.keyboard.press(MOD + '+d'); await settle(page);
+  assert(!(await focused(page)).includes('Three'), 'back to sentence: ' + await focused(page));
+});
+check('syntaxFilter', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Alice found a beautiful key and quickly left.');
+  await page.keyboard.press(MOD + '+e'); await page.waitForTimeout(400);
+  const color = sel => page.evaluate(s => getComputedStyle(document.querySelector(s)).color, sel);
+  const ink = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-content')).color);
+  const noun = await color('.cm-pos-noun');
+  assert(noun !== ink, 'nouns not coloured');
+  await page.keyboard.press(MOD + '+2'); await settle(page);       // verbs only
+  assert(await color('.cm-pos-noun') === ink, 'noun still coloured under verb filter');
+  assert(await color('.cm-pos-verb') !== ink, 'verb lost its colour');
+  assert(await page.evaluate(() => document.querySelector('#status .pill.on').dataset.pos) === 'verb', 'pill not marked');
+  await page.keyboard.press(MOD + '+2'); await settle(page);       // again: all
+  assert(await color('.cm-pos-noun') === noun, 'filter not cleared');
+  await page.click('#status .pill[data-pos="adj"]'); await settle(page);
+  assert(await color('.cm-pos-noun') === ink && await color('.cm-pos-adj') !== ink, 'pill click did not filter');
+  assert((await editorText(page)).startsWith('Alice found'), 'text changed');
+});
+check('noFormatBarOnDesktop', async ({ page }) => {
+  await editor(page);
+  assert(!(await page.isVisible('#fmt')), 'format bar visible on desktop');
+});
+check('touchFormatBar', async ({ page }) => {
+  await editor(page);
+  assert(await page.isVisible('#fmt'), 'format bar hidden on touch');
+  await page.keyboard.type('Title');
+  await page.tap('#fmt [data-f="heading"]'); await settle(page);
+  assert(await editorText(page) === '# Title', 'heading: ' + await editorText(page));
+  await page.tap('#fmt [data-f="heading"]'); await settle(page);
+  assert(await editorText(page) === '## Title', 'heading 2: ' + await editorText(page));
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await settle(page);
+  await page.tap('#fmt [data-f="list"]'); await page.keyboard.type('item'); await settle(page);
+  assert((await editorText(page)).endsWith('- item'), 'list: ' + await editorText(page));
+  await page.keyboard.press('Shift+Home');
+  await page.tap('#fmt [data-f="bold"]'); await settle(page);
+  assert((await editorText(page)).endsWith('**- item**') || (await editorText(page)).endsWith('- **item**'), 'bold: ' + await editorText(page));
+  assert(await page.evaluate(() => document.activeElement.classList.contains('cm-content')), 'editor lost focus');
+}, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
 /* ---------- run ---------- */
 const only = process.argv.slice(2);
 let failed = 0;
 for (const [name, fn] of Object.entries(checks)) {
   if (only.length && !only.includes(name)) continue;
-  const env = await fresh();
+  const env = await fresh(fn.opts);
   try { await fn(env); if (env.page.errors.length) throw new Error('page errors: ' + env.page.errors.join('; ')); console.log('PASS', name); }
   catch (e) { failed++; console.log('FAIL', name + ':', e.message.split('\n')[0]); }
   await env.ctx.close();
