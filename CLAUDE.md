@@ -7,7 +7,7 @@ Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his n
 2. **One sentence at a time** in Write.
 3. **No mouse needed.** Every action has a key.
 4. **Markdown is the structure**, visible but faded. No formatting menus or toolbars — except a format bar on touch screens only (no keyboard there for ⌘B etc.); it just types Markdown.
-5. **Writing and editing are separate moments**: Write (focus, typewriter) → Edit (⌘E: parts of speech, style check, counts) → Read (⌘R: blog layout).
+5. **Writing and editing are separate moments**: Write (focus, typewriter) → Edit (⌘E: parts of speech, style check as strikethrough, full counts) → Read (⌘R: blog layout).
 
 ## How it ships
 - Push to `main` → Cloudflare Workers Builds runs `npm run build`, then `npx wrangler deploy` (Worker `notesapp`, static assets from `dist/`).
@@ -17,15 +17,15 @@ Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his n
 ## Layout
 - `src/app.js` — boot, moments (library / write / edit / read), saving, app-level keys (capture phase), export, ⌘/ sheet, auto-update.
 - `src/editor.js` — CodeMirror 6: faded Markdown, Focus (current sentence), typewriter scroll, Edit decorations (visible range ± 2000 chars, debounced), ⌘B/⌘I/⌘K wraps, ⌘E.
-- `src/library.js` — the document list, filter, keyboard, `trash:` view.
-- `src/read.js` — Markdown → blog HTML (marked). Raw HTML is escaped; unsafe link schemes dropped.
+- `src/library.js` — sidebar (≥900px) or full-screen list: folders (one level; a folder exists while it holds documents), documents with snippets, the open document's outline; filter searches all folders; `trash:` view.
+- `src/read.js` — Markdown → blog HTML (marked). Raw HTML is escaped; unsafe link schemes dropped. Headings get ids; `{{TOC}}` on its own line becomes a linked contents list.
 - `src/text.js` — `sentenceAt`, `titleOf`, `stats`. `src/analyze.js` + `words-en.js` / `words-pt.js` — language, parts of speech (English via compromise, Portuguese by rules), style check.
 - `src/db.js` — IndexedDB `writer` (stores `docs`, `meta`) and the one-time migration from the notes app. `src/migrate.js` — TipTap JSON → Markdown.
 - `src/styles.css` — warm paper, iA Writer Duo (OFL, `src/fonts/`) for writing, Source Serif 4 for Read. Light backgrounds only; no grey that looks dirty.
 - `build.mjs` — esbuild bundle, inlines JS/CSS/fonts into `dist/index.html`, stamps the SW version.
 
 ## Keys (keep the ⌘/ sheet in `app.js` in sync)
-⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library · ⌘N New · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⇧⌘P Preview beside the text (wide screens, remembered) · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
+⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library (again: back; opens in the current doc's folder; Esc leaves the folder) · ⌘N New (same folder) · ⌘M Move to folder (empty = no folder) · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⇧⌘P Preview beside the text (wide screens, remembered) · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
 
 ## Data rules
 - Documents: `{ id, text (Markdown), created, updated, lang, folder, deleted, source? }`. Title = first line without `#`.

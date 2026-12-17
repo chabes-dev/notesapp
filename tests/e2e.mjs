@@ -131,7 +131,7 @@ check('editModeColours', async ({ page }) => {
   assert(filler.includes('basically'), 'filler: ' + filler);
   assert(!(await page.$('.cm-unfocused')), 'focus fading still on in edit');
   const status = await page.textContent('#status');
-  assert(/\d+ words · \d+ min/.test(status), 'status: ' + status);
+  assert(/\d+ words · \d+ sentences? · \d+:\d\d reading/.test(status), 'status: ' + status);
   await page.keyboard.press(MOD + '+KeyE'); await page.waitForTimeout(100);
   assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'did not go back to write');
 });

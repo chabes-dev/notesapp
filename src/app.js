@@ -78,11 +78,11 @@ function updateStatus() {
   S.statTimer = setTimeout(() => {
     if (!S.editor) return;
     if (!$('#status .count')) renderStatus();
-    const st = stats(S.editor.getText()), n = x => x.toLocaleString();
+    const st = stats(S.editor.getText()), n = (x, one, many) => `${x.toLocaleString()} ${x === 1 ? one : many}`;
     const time = `${Math.floor(st.seconds / 60)}:${String(st.seconds % 60).padStart(2, '0')}`;
     $('#status .count').innerHTML = [
-      `<span class="wide">${n(st.chars)} characters</span>`, `<span class="wide">${n(st.charsNoSpace)} without spaces</span>`,
-      `<span>${n(st.words)} words</span>`, `<span>${n(st.sentences)} sentences</span>`, `<span>${time} reading</span>`,
+      `<span class="wide">${n(st.chars, 'character', 'characters')}</span>`, `<span class="wide">${st.charsNoSpace.toLocaleString()} without spaces</span>`,
+      `<span>${n(st.words, 'word', 'words')}</span>`, `<span>${n(st.sentences, 'sentence', 'sentences')}</span>`, `<span>${time} reading</span>`,
       st.tasks.total ? `<span>${st.tasks.done} of ${st.tasks.total} tasks</span>` : '',
     ].filter(Boolean).join('<i> · </i>');
   }, 150);
