@@ -6,7 +6,7 @@ import { EditorView, ViewPlugin, Decoration, keymap, placeholder, drawSelection 
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
-import { search, searchKeymap } from '@codemirror/search';
+import { search, searchKeymap, openSearchPanel } from '@codemirror/search';
 import { autocompletion } from '@codemirror/autocomplete';
 import { blockName } from './read.js';
 import { sentenceAt } from './text.js';
@@ -29,6 +29,24 @@ const unitField = StateField.define({
 const MARKS = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'ListMark', 'QuoteMark', 'LinkMark', 'URL', 'StrikethroughMark', 'TaskMarker', 'CodeInfo', 'HorizontalRule']);
 const STYLE = { StrongEmphasis: 'cm-md-strong', Emphasis: 'cm-md-em', Strikethrough: 'cm-md-strike', InlineCode: 'cm-md-code', FencedCode: 'cm-md-code' };
 const markDeco = Decoration.mark({ class: 'cm-md-mark' });
+// iA hangs Markdown marks in the margin so text lines up: '## ' sits left of the text column.
+const hang = n => Decoration.line({ class: 'cm-hang cm-hang-' + Math.min(n, 8) });
+function hangDecos(view) {
+  const out = [], tree = syntaxTree(view.state);
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = view.state.doc.lineAt(pos);
+      const m = /^(#{1,6} |[-*+] (?:\[[ xX]\] )?|\d{1,3}[.)] |> )/.exec(line.text);
+      if (m) { const n = tree.resolveInner(line.from, 1).name; if (!/Code/.test(n)) out.push(hang(m[0].length).range(line.from)); }
+      pos = line.to + 1;
+    }
+  }
+  return Decoration.set(out, true);
+}
+const hanging = ViewPlugin.fromClass(class {
+  constructor(v) { this.decorations = hangDecos(v); }
+  update(u) { if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = hangDecos(u.view); }
+}, { decorations: v => v.decorations });
 const headLine = Decoration.line({ class: 'cm-md-heading' });
 function mdDecos(view) {
   const out = [];
@@ -194,6 +212,7 @@ const FORMATS = {
 
 export function createEditor({ parent, text, cursor, focusUnit = 'sentence', titles = () => [], onOpenLink = () => {}, onChange, onModeChange, onFocusUnitChange }) {
   let view;
+  const setUnit = u => { if (view.state.field(unitField) === u) return; view.dispatch({ effects: setUnitFx.of(u) }); onFocusUnitChange && onFocusUnitChange(u); };
   const setMode = mode => {
     if (!view || view.state.field(modeField) === mode) return;
     view.dispatch({ effects: setModeFx.of(mode) });
@@ -202,7 +221,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
   };
   const keys = keymap.of([
     { key: 'Mod-e', run: () => { setMode(view.state.field(modeField) === 'write' ? 'edit' : 'write'); return true; } },
-    { key: 'Mod-d', run: v => { const u = v.state.field(unitField) === 'sentence' ? 'paragraph' : 'sentence'; v.dispatch({ effects: setUnitFx.of(u) }); onFocusUnitChange && onFocusUnitChange(u); return true; } },
+    { key: 'Mod-d', run: v => { setUnit(v.state.field(unitField) === 'sentence' ? 'paragraph' : 'sentence'); return true; } },
     { key: 'Mod-Enter', run: v => { const name = linkAt(v.state, v.state.selection.main.head); if (!name) return false; onOpenLink(name); return true; } },
     { key: 'Mod-b', run: v => wrap(v, '**', '**') },
     { key: 'Mod-i', run: v => wrap(v, '_', '_') },
@@ -218,7 +237,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
         modeField, unitField.init(() => focusUnit === 'paragraph' ? 'paragraph' : 'sentence'), keys, history(), drawSelection(), search({ top: true }),
         markdown({ base: markdownLanguage }), EditorView.lineWrapping,
         placeholder('Start writing…'),
-        markdownLook, linkLook(titles), focusMode, analysis, typewriter,
+        markdownLook, hanging, linkLook(titles), focusMode, analysis, typewriter,
         autocompletion({ override: [linkSource(titles)], icons: false, activateOnTyping: true }),
         EditorView.domEventHandlers({ mousedown(e, v) {      // ⌘-click a link to open it
           if (!(e.metaKey || e.ctrlKey)) return false;
@@ -249,6 +268,9 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
     replaceText,
     get selection() { const r = view.state.selection.main; return { anchor: r.anchor, head: r.head }; },
     get mode() { return view.state.field(modeField); },
+    get focusUnit() { return view.state.field(unitField); },
+    setFocusUnit: u => { setUnit(u); view.focus(); },
+    find: () => { openSearchPanel(view); },
     jump: pos => { const p = Math.max(0, Math.min(view.state.doc.length, pos)); view.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: 'center' }) }); view.focus(); },
     format: kind => { FORMATS[kind] && FORMATS[kind](view); view.focus(); },
     getText: () => view.state.doc.toString(),

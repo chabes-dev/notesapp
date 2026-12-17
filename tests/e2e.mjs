@@ -466,7 +466,7 @@ check('tocInRead', async ({ page }) => {
 
 /* ---------- B: library sidebar, folders, ⌘M, outline ---------- */
 const store = page => page.evaluate(() => window.__readStore('writer', 'docs'));
-const folderRows = page => page.evaluate(() => [...document.querySelectorAll('#library .row.folder .fname')].map(e => e.textContent));
+const folderRows = page => page.evaluate(() => [...document.querySelectorAll('#library .frow[data-folder]:not(.old) .fname, #library .row.folder[data-folder] .fname')].map(e => e.textContent));
 const moveTo = async (page, name) => { await page.keyboard.press(MOD + '+Shift+m'); await settle(page); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); };
 check('moveIntoFolder', async ({ page }) => {
   await editor(page); await page.keyboard.type('Idea one draft'); await page.waitForTimeout(500);
@@ -478,10 +478,10 @@ check('moveIntoFolder', async ({ page }) => {
   await page.keyboard.press(MOD + '+0'); await settle(page);
   // the library opens inside the current doc's folder
   assert(JSON.stringify((await rows(page)).sort()) === '["Idea one draft","Idea two draft"]', 'in folder: ' + await rows(page));
-  await page.keyboard.press('Escape'); await settle(page);                    // up to the top
   assert(JSON.stringify(await folderRows(page)) === '["Idea"]', 'folders: ' + await folderRows(page));
-  assert(!(await rows(page)).length, 'loose docs at top: ' + await rows(page));
-  await page.keyboard.press('Enter'); await settle(page);                     // into Idea again
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowUp'); await settle(page);   // folder column: All documents
+  assert((await rows(page)).length === 2, 'all documents: ' + await rows(page));
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight'); await settle(page); // Idea, back to the list
   assert((await rows(page)).length === 2, 'enter folder: ' + await rows(page));
   await page.keyboard.press(MOD + '+Shift+m'); await settle(page); await page.keyboard.press('Enter'); await page.waitForTimeout(500);   // empty name: out of the folder
   const loose = (await store(page)).filter(d => !d.folder).length;
@@ -508,7 +508,7 @@ check('sidebarOnWideScreens', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await editor(page); await page.keyboard.type('Visible beside'); await page.keyboard.press(MOD + '+0'); await settle(page);
   const lib = await page.evaluate(() => document.querySelector('#library').getBoundingClientRect().width);
-  assert(lib < 500, 'library not a sidebar: ' + lib);
+  assert(lib < 600, 'library not a sidebar: ' + lib);
   assert(await page.isVisible('.cm-content'), 'editor hidden behind library');
   await page.keyboard.press(MOD + '+0'); await settle(page);
   assert(!(await libOpen(page)), '⌘0 did not close the sidebar');
@@ -564,6 +564,79 @@ check('wikilinkClickInRead', async ({ page }) => {
   await page.click('#read a.wikilink'); await page.waitForTimeout(400);
   assert(!(await page.evaluate(() => document.body.classList.contains('moment-read'))), 'still in Read');
   assert((await editorText(page)).startsWith('# Target doc'), 'click did not open: ' + await editorText(page));
+});
+
+/* ---------- folders column, archive, top bar, hanging marks ---------- */
+const archivedRows = page => page.evaluate(() => [...document.querySelectorAll('#library .frow.old .fname')].map(e => e.textContent));
+check('newFolderPersistsEmpty', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Some doc'); await page.waitForTimeout(500);
+  await page.keyboard.press(MOD + '+Alt+n'); await settle(page);
+  assert(await page.isVisible('#library .fedit'), 'no folder name field');
+  await page.keyboard.type('Ideas 2027'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  assert((await folderRows(page)).includes('Ideas 2027'), 'folder missing: ' + await folderRows(page));
+  await page.reload(); await page.waitForFunction(() => window.__ready === true);
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  assert((await folderRows(page)).includes('Ideas 2027'), 'empty folder not kept: ' + await folderRows(page));
+});
+check('archiveAndRestoreFolder', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Old campaign notes'); await page.waitForTimeout(500);
+  await moveTo(page, 'Old work');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  await page.keyboard.press('ArrowLeft'); await settle(page);                         // Old work is selected
+  await page.keyboard.press(MOD + '+Backspace'); await page.waitForTimeout(400);
+  assert(!(await folderRows(page)).includes('Old work'), 'still active: ' + await folderRows(page));
+  await page.click('#library .frow.arch'); await settle(page);
+  assert(JSON.stringify(await archivedRows(page)) === '["Old work"]', 'archive: ' + await archivedRows(page));
+  await page.click('#library .frow.old'); await settle(page);
+  assert(JSON.stringify(await rows(page)) === '["Old campaign notes"]', 'archived docs: ' + await rows(page));
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press(MOD + '+Backspace'); await page.waitForTimeout(400);
+  assert((await folderRows(page)).includes('Old work'), 'not restored: ' + await folderRows(page));
+});
+check('renameFolder', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Draft words'); await page.waitForTimeout(500);
+  await moveTo(page, 'Draft');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Enter'); await settle(page);
+  await page.keyboard.press(MOD + '+a'); await page.keyboard.type('Final'); await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+  assert((await store(page)).find(d => d.text.startsWith('Draft words')).folder === 'Final', 'doc not renamed with folder');
+  assert((await folderRows(page)).includes('Final') && !(await folderRows(page)).includes('Draft'), 'folders: ' + await folderRows(page));
+});
+check('dragDocOntoFolder', async ({ page }) => {
+  await editor(page); await page.keyboard.type('In a folder'); await page.waitForTimeout(500);
+  await moveTo(page, 'Target');
+  await makeDoc(page, 'Loose doc');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  await page.dragAndDrop('#library .row.doc.current', '#library .frow[data-folder="Target"]'); await page.waitForTimeout(500);
+  assert((await store(page)).find(d => d.text.startsWith('Loose doc')).folder === 'Target', 'drag did not move');
+});
+check('sidebarStaysWhileWriting', async ({ page }) => {
+  await editor(page); await page.keyboard.type('One'); await page.waitForTimeout(400);
+  await page.keyboard.press(MOD + '+0'); await page.keyboard.press('Enter'); await settle(page);
+  assert(await page.isVisible('#library .rows') && !(await libOpen(page)), 'sidebar closed on open');
+  await page.keyboard.type(' two'); assert((await editorText(page)).includes('two'), 'typing went elsewhere: ' + await editorText(page));
+  await page.keyboard.press(MOD + '+0'); await settle(page); assert(await libOpen(page), '⌘0 did not focus the library');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  assert(!(await page.isVisible('#library .rows')), 'second ⌘0 did not close');
+});
+check('topBarOnlyOnHover', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Bar test\n\nWords.'); await page.waitForTimeout(400);
+  const shown = () => page.evaluate(() => document.querySelector('#topbar').classList.contains('show'));
+  await page.mouse.move(600, 400); await settle(page);
+  assert(!(await shown()), 'bar visible without hover');
+  await page.mouse.move(600, 8); await page.waitForTimeout(300);
+  assert(await shown(), 'bar did not appear at the top edge');
+  assert(await page.textContent('#topbar .tb-title') === 'Bar test', 'title: ' + await page.textContent('#topbar .tb-title'));
+  await page.click('#topbar [data-a="preview"]'); await settle(page);
+  assert(await page.evaluate(() => document.body.classList.contains('split')), '▶ did not open the preview');
+  await page.click('#topbar [data-a="menu"]'); await page.click('#topbar [data-m="paragraph"]'); await settle(page);
+  assert(await page.evaluate(() => localStorage.getItem('focusUnit')) === 'paragraph', 'menu focus unit');
+  await page.mouse.move(600, 8); await page.waitForTimeout(300); await page.keyboard.type('x'); await settle(page);
+  assert(!(await shown()), 'bar stayed while typing');
+});
+check('hangingMarks', async ({ page }) => {
+  await editor(page); await page.keyboard.type('## Heading here'); await settle(page);
+  const ti = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-line')).textIndent);
+  assert(parseFloat(ti) < 0, 'heading marks not hanging: ' + ti);
 });
 
 /* ---------- run ---------- */

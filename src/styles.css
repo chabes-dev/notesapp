@@ -107,13 +107,71 @@ body.moment-library #editor, body.moment-library #status, body.moment-library #f
 .row.sel.heading { color: var(--ink); }
 .row:hover:not(.sel) { background: color-mix(in srgb, var(--select) 30%, var(--paper)); }
 .empty { color: var(--soft); }
+/* Wide: the Library is a sidebar that can stay open beside the text (⌘0 or the top bar closes it) */
+.folders { display: none; }
 @media (min-width: 900px) {
-  body.moment-library #library { right: auto; width: 340px; background: #EFEFEF; border-right: 1px solid #E2E2E2; font-size: 15px; }
-  body.moment-library .libcol { padding: 28px 22px 20vh; }
-  body.moment-library #editor { visibility: visible; left: 340px; }
+  body.side { --side: 340px; }
+  body.side #library, body.moment-library #library { display: block; right: auto; width: var(--side, 340px); background: #F7F7F7; border-right: 1px solid #E4E4E4; font-size: 15px; }
+  body.side .libcol, body.moment-library .libcol { padding: 18px 0 20vh; max-width: none; margin: 0; }
+  body.side #library input.find, body.moment-library #library input.find { margin: 0 18px 6px; width: calc(100% - 36px); font-size: 14px; }
+  body.side.moment-write #editor, body.side.moment-edit #editor, body.moment-library #editor { visibility: visible; left: var(--side, 340px); }
   body.moment-library #preview { display: none !important; }
-  body.moment-library .row.sel { background: #DCEFF7; }
-  body.moment-library .row:hover:not(.sel) { background: #E6E6E6; }
+  body.side #status, body.side #topbar .tb-title { left: var(--side, 0px); }
+  body.side .crumb, body.moment-library .crumb { margin: 4px 18px 6px; }
+  /* iA's rows: hairlines between, a cyan bar on the left for the selection */
+  body.side .row, body.moment-library .row { margin: 0; padding: 10px 18px 11px; border-radius: 0; border-bottom: 1px solid #EBEBEB; box-shadow: inset 3px 0 0 transparent; }
+  body.side .row.sel, body.moment-library .row.sel { background: #FFFFFF; box-shadow: inset 3px 0 0 var(--accent); }
+  body.side .row.sel.dim, body.moment-library .row.sel.dim { box-shadow: inset 3px 0 0 #CFCFCF; }
+  body.side .row:hover:not(.sel), body.moment-library .row:hover:not(.sel) { background: #F0F0F0; }
+  body.side .row.heading, body.moment-library .row.heading { border-bottom: 0; padding-top: 3px; padding-bottom: 3px; }
+  body.side:not(.moment-library) .row.sel { box-shadow: inset 3px 0 0 #CFCFCF; }
+}
+@media (min-width: 1100px) {
+  body.side { --side: 520px; }
+  body.side #library, body.moment-library #library { display: grid !important; grid-template-columns: 190px 1fr; overflow: hidden; }
+  body.side .folders, body.moment-library .folders { display: block; overflow-y: auto; background: #EFEFEF; border-right: 1px solid #E2E2E2; padding: 18px 0 20vh; font-size: 14px; }
+  body.side .libcol, body.moment-library .libcol { overflow-y: auto; }
+  .fhead { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); padding: 6px 16px 8px; }
+  .frow { display: flex; align-items: baseline; gap: 8px; padding: 6px 16px; cursor: default; color: var(--ink); }
+  .frow .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frow .meta { font-size: .8em; color: var(--soft); }
+  .frow.sel { background: #E2E2E2; }
+  .frow.sel.focus { background: #DCEFF7; box-shadow: inset 3px 0 0 var(--accent); }
+  .frow:hover:not(.sel) { background: #E8E8E8; }
+  .frow.add, .frow.arch { color: var(--soft); }
+  .frow.arch { margin-top: 14px; }
+  .frow.old { color: var(--soft); padding-left: 28px; }
+  .frow.editing { padding: 3px 10px; }
+  .fedit { width: 100%; font: inherit; color: var(--ink); background: #FFF; border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px; outline: none; }
+  .frow.drop, .row.folder.drop { background: #CDEBF6 !important; }
+}
+
+/* Top bar: hidden; slides in when the mouse touches the top edge (never while typing, never on touch) */
+#topbar { position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: color-mix(in srgb, var(--paper) 94%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid #E4E4E4; font: 13px/1 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: var(--ink); transform: translateY(-100%); opacity: 0; transition: transform .18s ease, opacity .18s ease; pointer-events: none; }
+#topbar.show { transform: none; opacity: 1; pointer-events: auto; }
+#topbar .tb-left, #topbar .tb-right { display: flex; gap: 2px; }
+#topbar .tb-title { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 120px; color: #555; }
+#topbar .tb-right { margin-left: auto; }
+#topbar button { width: 32px; height: 28px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; cursor: default; color: #555; position: relative; z-index: 1; }
+#topbar button:hover:not(:disabled) { background: #E9E9E9; }
+#topbar button:disabled { opacity: .3; }
+#topbar button.on { color: var(--accent); }
+#topbar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#topbar svg .fill { fill: currentColor; stroke: none; }
+.tb-menu { position: absolute; top: 38px; right: 10px; min-width: 250px; background: #FFF; border: 1px solid #E2E2E2; border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .10); padding: 5px; }
+.tb-menu[hidden] { display: none; }
+.tb-menu button { width: 100% !important; height: auto !important; display: flex !important; justify-content: space-between; gap: 16px; padding: 7px 10px; font: inherit; color: var(--ink) !important; text-align: left; }
+.tb-menu button.on span::before { content: '✓ '; color: var(--accent); }
+.tb-menu button:not(.on) span::before { content: '✓ '; visibility: hidden; }
+.tb-menu kbd { color: var(--soft); font: inherit; }
+.tb-menu hr { border: 0; border-top: 1px solid #EEE; margin: 4px 6px; }
+@media (hover: none), (pointer: coarse) { #topbar { display: none; } }
+
+/* Hanging Markdown marks (wide screens): '#', '- ', '> ' sit in the margin so text lines up */
+@media (min-width: 700px) {
+  #editor .cm-content { padding-left: max(24px, 7ch); padding-right: max(24px, 7ch); max-width: calc(64ch + 14ch); }  /* room for the hanging marks */
+  .cm-hang-2 { text-indent: -2ch; } .cm-hang-3 { text-indent: -3ch; } .cm-hang-4 { text-indent: -4ch; } .cm-hang-5 { text-indent: -5ch; }
+  .cm-hang-6 { text-indent: -6ch; } .cm-hang-7 { text-indent: -7ch; } .cm-hang-8 { text-indent: -8ch; }
 }
 
 /* ⌘M */
@@ -134,9 +192,9 @@ body.moment-library #editor, body.moment-library #status, body.moment-library #f
 /* ⇧⌘P: text left, Read's layout right (wide screens only) */
 #preview { display: none; }
 @media (min-width: 900px) {
-  body.split.moment-write #editor, body.split.moment-edit #editor { right: 50%; }
-  body.split.moment-write #preview, body.split.moment-edit #preview { display: block; position: fixed; top: 0; bottom: 0; left: 50%; right: 0; overflow-y: auto; background: #FBFBFB; border-left: 1px solid #E4E4E4; }
-  body.split #status { right: 50%; }
+  body.split.moment-write #editor, body.split.moment-edit #editor { right: calc((100% - var(--side, 0px)) / 2); }
+  body.split.moment-write #preview, body.split.moment-edit #preview { display: block; position: fixed; top: 0; bottom: 0; left: calc(var(--side, 0px) + (100% - var(--side, 0px)) / 2); right: 0; overflow-y: auto; background: #FFFFFF; border-left: 1px solid #E4E4E4; }
+  body.split #status { right: calc((100% - var(--side, 0px)) / 2); }
   #preview .read { padding: 12vh 40px 40vh; font-size: clamp(16px, .6vw + 10px, 19px); }
 }
 

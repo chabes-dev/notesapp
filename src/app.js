@@ -8,11 +8,11 @@ import { stats, titleOf } from './text.js';
 import { detectLang } from './analyze.js';
 import { renderRead } from './read.js';
 import { zipSync, strToU8 } from 'fflate';
-import { showLibrary, refreshLibrary, wireLibrary, selectedDoc, currentFolder } from './library.js';
+import { showLibrary, refreshLibrary, wireLibrary, selectedDoc, currentFolder, startNewFolder } from './library.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
-const S = { docs: new Map(), doc: null, editor: null, saveTimer: 0, statTimer: 0, previewTimer: 0 };
+const S = { folders: [], docs: new Map(), doc: null, editor: null, saveTimer: 0, statTimer: 0, previewTimer: 0 };
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('writer') : null;   // keeps several windows in step
 const announce = d => { try { bc && bc.postMessage({ t: 'doc', doc: d }); } catch {} };
 let lastKey = 0;
@@ -56,10 +56,43 @@ function adopt(doc) {
   }
   if (document.body.classList.contains('moment-library')) refreshLibrary(allDocs());
 }
-if (bc) bc.onmessage = e => { if (e.data && e.data.t === 'doc' && e.data.doc) adopt(e.data.doc); };
+if (bc) bc.onmessage = e => {
+  if (e.data && e.data.t === 'doc' && e.data.doc) adopt(e.data.doc);
+  else if (e.data && e.data.t === 'folders') loadFolders().then(() => refreshLibrary(allDocs(), null, S.folders));
+};
 async function resync() {                     // after sleep, or a message this window missed
   for (const d of await store.all()) adopt(d);
+  await loadFolders();
 }
+
+/* ---------- folders: stored so they can be empty or archived; documents name theirs ---------- */
+async function loadFolders() { try { S.folders = (await store.meta('folderList')) || []; } catch { S.folders = []; } }
+async function saveFolders() { await store.setMeta('folderList', S.folders); if (bc) bc.postMessage({ t: 'folders' }); }
+const folderEntry = name => { let f = S.folders.find(x => x.name === name); if (!f) { f = { name, archived: false, created: Date.now() }; S.folders.push(f); } return f; };
+async function onFolder(op) {
+  if (op.type === 'create') {
+    const taken = S.folders.some(f => f.name.toLowerCase() === op.name.toLowerCase()) || allDocs().some(d => !d.deleted && d.folder && d.folder.toLowerCase() === op.name.toLowerCase());
+    if (!taken) { folderEntry(op.name); await saveFolders(); toast(`Folder “${op.name}” · ⌘N writes in it`); }
+  } else if (op.type === 'rename') {
+    const f = folderEntry(op.from); f.name = op.name;
+    for (const d of allDocs()) if (d.folder === op.from) { d.folder = op.name; d.updated = Date.now(); if (!isBlank(d)) { await store.put(d); announce(d); } }
+    await saveFolders();
+  } else if (op.type === 'archive') {
+    const f = folderEntry(op.name); f.archived = !f.archived;
+    await saveFolders();
+    toast(f.archived ? `“${op.name}” archived · ⌘⌫ again brings it back` : `“${op.name}” is back`);
+  } else if (op.type === 'move') { await moveDoc(op.id, op.name); return; }
+  refreshLibrary(allDocs(), null, S.folders);
+}
+async function moveDoc(id, name) {
+  const d = S.docs.get(id); if (!d) return;
+  d.folder = name || null; d.updated = Date.now();
+  if (name) { const f = folderEntry(name); if (f.archived) f.archived = false; await saveFolders(); }
+  if (!isBlank(d)) { await store.put(d); announce(d); }
+  refreshLibrary(allDocs(), null, S.folders);
+  toast(name ? `Moved to “${name}”` : 'Moved out of its folder');
+}
+async function newFolder() { await showLib(); startNewFolder(); }
 function scheduleSave() { clearTimeout(S.saveTimer); S.saveTimer = setTimeout(saveNow, 400); }
 
 // Edit's footer: the parts-of-speech filter (⌘1–⌘5, or tap) and the counts.
@@ -120,7 +153,8 @@ async function closeDoc() {
 async function showLib() {
   if (S.editor) await saveNow();
   setMoment('library');
-  showLibrary(allDocs(), { currentId: S.doc ? S.doc.id : null, folder: S.doc ? S.doc.folder || null : undefined, onOpen: openById, onTrash: trashDoc, onHeading: openHeading });
+  document.body.classList.add('side');
+  showLibrary(allDocs(), S.folders, { currentId: S.doc ? S.doc.id : null, folder: S.doc ? S.doc.folder || null : undefined, onOpen: openById, onTrash: trashDoc, onHeading: openHeading, onFolder });
 }
 /* ---------- links: [[wikilinks]], /content blocks, ⌘[ ⌘] ---------- */
 const live = () => allDocs().filter(d => !d.deleted && !isBlank(d));
@@ -173,8 +207,17 @@ async function history(dir) {
 }
 
 // ⌘0 again: back to the text, if there is one.
+// On wide screens the sidebar can stay open while you write; ⌘0 closes it.
+// ⌘0: into the Library (sidebar on wide screens); ⌘0 again: close it and back to the text.
 function toggleLib() {
-  if (document.body.classList.contains('moment-library') && S.doc && S.editor) { setMoment(S.editor.mode); S.editor.focus(); }
+  const b = document.body.classList;
+  if (b.contains('moment-library')) { if (S.doc && S.editor) { b.remove('side'); setMoment(S.editor.mode); S.editor.focus(); } }
+  else showLib();
+}
+// The top bar's sidebar button just opens or closes it.
+function toggleSide() {
+  const b = document.body.classList;
+  if (b.contains('side') || b.contains('moment-library')) { if (S.doc && S.editor) { b.remove('side'); if (b.contains('moment-library')) setMoment(S.editor.mode); S.editor.focus(); } }
   else showLib();
 }
 async function openHeading(id, pos) {
@@ -187,7 +230,8 @@ async function openHeading(id, pos) {
 let moveTarget = null, moveSel = 0;
 function folderNames() {
   const f = new Map();
-  for (const d of allDocs()) if (!d.deleted && d.folder) f.set(d.folder, Math.max(f.get(d.folder) || 0, d.updated));
+  for (const x of S.folders) if (!x.archived) f.set(x.name, x.created || 0);
+  for (const d of allDocs()) if (!d.deleted && d.folder && !S.folders.some(x => x.name === d.folder && x.archived)) f.set(d.folder, Math.max(f.get(d.folder) || 0, d.updated));
   return [...f.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
 }
 function moveOptions() {
@@ -210,15 +254,11 @@ function openMove() {
 }
 function closeMove() {
   $('#move').hidden = true; moveTarget = null;
-  if (document.body.classList.contains('moment-library')) $('#library input').focus(); else if (S.editor) S.editor.focus();
+  if (document.body.classList.contains('moment-library')) $('#library input.find').focus(); else if (S.editor) S.editor.focus();
 }
 async function applyMove(name) {
-  const d = S.docs.get(moveTarget); closeMove();
-  if (!d) return;
-  d.folder = name || null; d.updated = Date.now();
-  if (!isBlank(d)) { await store.put(d); announce(d); }
-  if (document.body.classList.contains('moment-library')) refreshLibrary(allDocs(), d.id);
-  toast(name ? `Moved to “${name}”` : 'Moved out of its folder');
+  const id = moveTarget; closeMove();
+  await moveDoc(id, name);
 }
 $('#move input').addEventListener('input', () => { moveSel = 0; renderMove(); });
 $('#move input').addEventListener('keydown', e => {
@@ -306,7 +346,7 @@ function exportAll() {
 
 // ⌘/: the keys, and nothing else.
 const KEYS = [
-  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⇧⌘M'],
+  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⇧⌘M'], ['New folder', '⌥⌘N'], ['Rename · archive a folder (in Library)', 'Return · ⌘⌫'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
   ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
@@ -319,7 +359,7 @@ function toggleKeys() {
 }
 function closeKeys() {
   $('#keys').hidden = true;
-  if (document.body.classList.contains('moment-library')) $('#library input').focus();
+  if (document.body.classList.contains('moment-library')) $('#library input.find').focus();
   else if (S.editor && !document.body.classList.contains('moment-read')) S.editor.focus();
 }
 function toggleFullscreen() {
@@ -389,6 +429,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#keys').hidden) { e.preventDefault(); e.stopPropagation(); closeKeys(); return; }
   if (e.key === 'Escape' && document.body.classList.contains('moment-read')) { e.preventDefault(); leaveRead(); return; }
   if (!$('#move').hidden) return;
+  if (mod && e.altKey && e.code === 'KeyN') { e.preventDefault(); e.stopPropagation(); newFolder(); return; }
   if (!mod || e.altKey) return;
   const go = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
   const inLib = document.body.classList.contains('moment-library');
@@ -404,9 +445,70 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyP' && e.shiftKey) go(toggleSplit);
   else if (e.code === 'KeyP' && !e.shiftKey && document.body.classList.contains('moment-read')) go(() => window.print());
   else if (e.code === 'KeyZ' && !e.shiftKey && inLib && undo) { const u = undo; undo = null; go(u); }
-  else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
+  else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input.find').select(); });
   else if (/^Digit[1-5]$/.test(e.code) && !e.shiftKey && document.body.classList.contains('moment-edit')) go(() => setFilter(POS[+e.code.slice(5) - 1][0]));
 }, true);
+
+/* ---------- top bar: only while the mouse is at the top edge; gone as soon as you type ---------- */
+const HOVER = window.matchMedia('(hover: hover) and (pointer: fine)');
+let barTimer = 0;
+const bar = $('#topbar');
+function showBar(on) {
+  clearTimeout(barTimer);
+  if (on) { bar.classList.add('show'); renderBar(); }
+  else barTimer = setTimeout(() => { if (!$('#topbar .tb-menu').hidden) return; bar.classList.remove('show'); }, 350);
+}
+function renderBar() {
+  $('#topbar .tb-title').textContent = S.doc && S.editor && !document.body.classList.contains('moment-library') ? titleOf(S.editor.getText()) : (document.body.classList.contains('moment-library') ? 'Library' : '');
+  $('#topbar [data-a="back"]').disabled = !nav.back.length;
+  $('#topbar [data-a="fwd"]').disabled = !nav.fwd.length;
+  $('#topbar [data-a="preview"]').classList.toggle('on', document.body.classList.contains('split'));
+  $('#topbar [data-a="side"]').classList.toggle('on', document.body.classList.contains('side'));
+}
+const MENU = () => {
+  const m = S.editor ? S.editor.mode : 'write', u = S.editor ? S.editor.focusUnit : 'sentence', read = document.body.classList.contains('moment-read');
+  return [
+    ['write', 'Write', '⌘E', !read && m === 'write'], ['edit', 'Edit · syntax and style', '⌘E', !read && m === 'edit'], ['read', 'Read', '⌘R', read], null,
+    ['sentence', 'Focus on the sentence', '⌘D', u === 'sentence'], ['paragraph', 'Focus on the paragraph', '⌘D', u === 'paragraph'], null,
+    ['find', 'Find', '⌘F'], ['newfolder', 'New folder', '⌥⌘N'], ['export', 'Export all as Markdown', '⇧⌘E'], ['keys', 'Keys', '⌘/'],
+  ];
+};
+function toggleMenu() {
+  const box = $('#topbar .tb-menu');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.innerHTML = MENU().map(x => x ? `<button data-m="${x[0]}" class="${x[3] ? 'on' : ''}"><span>${x[1]}</span><kbd>${x[2]}</kbd></button>` : '<hr>').join('');
+  box.hidden = false;
+}
+async function menuAction(a) {
+  $('#topbar .tb-menu').hidden = true; showBar(false);
+  if (document.body.classList.contains('moment-read') && a !== 'read' && a !== 'keys' && a !== 'export') leaveRead();
+  if (a === 'write' || a === 'edit') { if (S.editor) { if (document.body.classList.contains('moment-library')) { setMoment(S.editor.mode); } S.editor.setMode(a); S.editor.focus(); } }
+  else if (a === 'read') toggleRead();
+  else if (a === 'sentence' || a === 'paragraph') { if (S.editor) S.editor.setFocusUnit(a); }
+  else if (a === 'find') { if (document.body.classList.contains('moment-library')) $('#library input.find').select(); else if (S.editor) S.editor.find(); }
+  else if (a === 'newfolder') newFolder();
+  else if (a === 'export') exportAll();
+  else if (a === 'keys') toggleKeys();
+}
+document.addEventListener('mousemove', e => {
+  if (!HOVER.matches) return;
+  if (e.clientY <= 40 || bar.contains(e.target)) showBar(true);
+  else if (bar.classList.contains('show') && e.clientY > 64) showBar(false);
+}, { passive: true });
+document.addEventListener('mouseleave', () => showBar(false));
+bar.addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });   // keep the cursor in the text
+bar.addEventListener('click', e => {
+  const m = e.target.closest('[data-m]'); if (m) { menuAction(m.dataset.m); return; }
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a;
+  if (a === 'menu') toggleMenu();
+  else if (a === 'side') toggleSide();
+  else if (a === 'back' || a === 'fwd') history(a === 'back' ? -1 : 1);
+  else if (a === 'preview') toggleSplit();
+  setTimeout(renderBar, 50);
+});
+window.addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey && bar.classList.contains('show') && $('#topbar .tb-menu').hidden) { clearTimeout(barTimer); bar.classList.remove('show'); } });
+document.addEventListener('pointerdown', e => { if (!bar.contains(e.target)) { $('#topbar .tb-menu').hidden = true; } });
 
 // {{TOC}} links scroll inside Read or Preview instead of changing the address.
 for (const sel of ['#read', '#preview']) $(sel).addEventListener('click', e => {
@@ -438,6 +540,7 @@ async function boot() {
   await store.open();
   try { await migrateOldNotes(); } catch (err) { console.warn('Migration stopped', err); }   // never block opening the app
   for (const d of await store.all()) S.docs.set(d.id, d);
+  await loadFolders();
   const live = [...S.docs.values()].filter(d => !d.deleted).sort((a, b) => b.updated - a.updated);
   wireLibrary({ onEscape: () => { if (S.doc && S.editor) { setMoment(S.editor.mode); S.editor.focus(); } } });
   let last = null; try { last = S.docs.get(localStorage.getItem('lastDoc')); } catch {}
