@@ -1,8 +1,9 @@
 import './styles.css';
 import { store, migrateOldNotes } from './db.js';
 import { createEditor } from './editor.js';
-import { stats } from './text.js';
+import { stats, titleOf } from './text.js';
 import { detectLang } from './analyze.js';
+import { showLibrary, refreshLibrary, wireLibrary } from './library.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -40,10 +41,53 @@ function newDoc() {
   S.docs.set(d.id, d);
   return d;
 }
+const allDocs = () => [...S.docs.values()];
+const isBlank = d => !d.text.trim();
+
+let toastTimer = 0, undo = null;
+function toast(msg, undoFn) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('on');
+  undo = undoFn || null;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove('on'); undo = null; }, 6000);
+}
+
+// Close the open document (saving it; a blank one is discarded) and show the library.
+async function closeDoc() {
+  if (S.editor) {
+    await saveNow();
+    const d = S.doc;
+    S.editor.destroy(); S.editor = null; S.doc = null;
+    if (d && isBlank(d)) { S.docs.delete(d.id); await store.del(d.id); }
+  }
+  try { localStorage.removeItem('lastDoc'); } catch {}
+}
+async function showLib() {
+  if (S.editor) await saveNow();
+  setMoment('library');
+  showLibrary(allDocs(), { selectedId: S.doc ? S.doc.id : undefined, onOpen: openById, onTrash: trashDoc });
+}
+async function openById(id) {
+  const d = S.docs.get(id); if (!d) return;
+  if (d.deleted) { d.deleted = 0; await store.put(d); }
+  await openDoc(d);
+}
+async function trashDoc(id) {
+  const d = S.docs.get(id); if (!d) return;
+  if (S.doc && S.doc.id === id) await closeDoc();
+  d.deleted = Date.now();
+  refreshLibrary(allDocs());
+  await store.put(d);
+  toast(`“${titleOf(d.text)}” moved to trash · ⌘Z Undo`, async () => { d.deleted = 0; refreshLibrary(allDocs(), d.id); toast('Restored'); await store.put(d); });
+}
+async function newDocNow() { await closeDoc(); await openDoc(newDoc()); }
+
 async function openDoc(d, mode = 'write') {
-  await saveNow();
+  if (S.doc && S.doc !== d) await closeDoc(); else await saveNow();
   if (S.editor) S.editor.destroy();
   S.doc = d;
+  S.docs.set(d.id, d);
   try { localStorage.setItem('lastDoc', d.id); } catch {}
   S.editor = createEditor({
     parent: $('#editor'),
@@ -79,7 +123,19 @@ function setupUpdates() {
   });
 }
 
-window.addEventListener('keydown', () => { lastKey = Date.now(); }, true);
+// App-level keys, in the capture phase so they win over the editor.
+window.addEventListener('keydown', e => {
+  lastKey = Date.now();
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod || e.altKey) return;
+  const go = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
+  const inLib = document.body.classList.contains('moment-library');
+  if (e.code === 'Digit0' && !e.shiftKey) go(showLib);
+  else if (e.code === 'KeyN' && !e.shiftKey) go(newDocNow);
+  else if (e.code === 'KeyW' && !e.shiftKey) go(async () => { if (!inLib) { await closeDoc(); showLib(); } });
+  else if (e.code === 'KeyZ' && !e.shiftKey && inLib && undo) { const u = undo; undo = null; go(u); }
+  else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
+}, true);
 window.addEventListener('pagehide', () => { saveNow(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
 
@@ -88,8 +144,11 @@ async function boot() {
   await migrateOldNotes();
   for (const d of await store.all()) S.docs.set(d.id, d);
   const live = [...S.docs.values()].filter(d => !d.deleted).sort((a, b) => b.updated - a.updated);
+  wireLibrary({ onEscape: () => { if (S.doc && S.editor) { setMoment(S.editor.mode); S.editor.focus(); } } });
   let last = null; try { last = S.docs.get(localStorage.getItem('lastDoc')); } catch {}
-  await openDoc(last && !last.deleted ? last : live[0] || newDoc());
+  if (last && !last.deleted) await openDoc(last);
+  else if (!live.length) await openDoc(newDoc());
+  else showLib();
   setupUpdates();
   window.__ready = true;
 }

@@ -93,7 +93,8 @@ check('noOldDbNoCrash', async ({ page }) => {
 /* ---------- Task 5: editor, Write and Edit ---------- */
 const MOD = 'Control';   // the app accepts ⌘ or Ctrl; CodeMirror maps Mod to Ctrl on Linux
 const editor = async page => { await boot(page); await page.click('.cm-content'); };
-const editorText = page => page.evaluate(() => document.querySelector('.cm-content').innerText);
+const editorText = page => page.evaluate(() => [...document.querySelectorAll('.cm-content .cm-line')].map(l => { const c = l.cloneNode(true); c.querySelectorAll('.cm-placeholder').forEach(x => x.remove()); return c.textContent; }).join('\n'));
+const settle = page => page.waitForTimeout(120);
 check('typesAndPersists', async ({ page }) => {
   await editor(page); await page.keyboard.type('Hello world. Second one.');
   await page.waitForTimeout(700); await boot(page);
@@ -151,6 +152,76 @@ check('longDocEditStaysFast', async ({ page }) => {
   for (let i = 0; i < 50; i++) await page.keyboard.type('x');
   const ms = Date.now() - t0;
   assert(ms < 1500, '50 keys took ' + ms + ' ms');
+});
+
+/* ---------- Task 6: library, keys, trash ---------- */
+const seedTitles = async page => { await blank(page); await page.evaluate(n => window.__seedOld(n), [
+  oldNote('a', 'Alpha piece\nbody', { updated: T0 + 1 * day }),
+  oldNote('b', 'Beta piece\nbody', { updated: T0 + 3 * day }),
+  oldNote('c', 'Gamma piece\nbody', { updated: T0 + 2 * day }),
+]); };
+const rows = page => page.evaluate(() => [...document.querySelectorAll('#library .row .title')].map(e => e.textContent));
+const libOpen = page => page.evaluate(() => document.body.classList.contains('moment-library'));
+check('libraryListsNewestFirst', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  assert(await libOpen(page), 'boot with docs and no last doc should show the library');
+  const r = await rows(page);
+  assert(JSON.stringify(r) === JSON.stringify(['Beta piece', 'Gamma piece', 'Alpha piece']), 'order: ' + r);
+});
+check('filterAndOpenByKeyboard', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  await page.keyboard.type('gam');
+  assert(JSON.stringify(await rows(page)) === '["Gamma piece"]', 'filter: ' + await rows(page));
+  await page.keyboard.press('Enter'); await settle(page);
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'not writing');
+  assert((await editorText(page)).startsWith('Gamma piece'), 'wrong doc: ' + await editorText(page));
+  await page.keyboard.press(MOD + '+Digit0'); await settle(page);
+  assert(await libOpen(page), '⌘0 did not show the library');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await settle(page);
+  assert((await editorText(page)).startsWith('Gamma piece'), 'arrow+return: ' + (await editorText(page)).slice(0, 20));
+});
+check('cmdWNeverClosesApp', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Something worth keeping');
+  const prevented = await page.evaluate(() => { const e = new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', metaKey: true, bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); return e.defaultPrevented; });
+  assert(prevented, '⌘W not prevented');
+  await settle(page);
+  assert(await libOpen(page), 'library not shown after ⌘W');
+  assert((await rows(page)).includes('Something worth keeping'), 'doc not in library');
+  const again = await page.evaluate(() => { const e = new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', metaKey: true, bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(e); return e.defaultPrevented; });
+  assert(again && !page.isClosed(), '⌘W in library not prevented');
+});
+check('newDocCmdN', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  await page.keyboard.press(MOD + '+KeyN'); await settle(page);
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'not writing');
+  assert((await editorText(page)).trim() === '', 'not blank');
+  await page.keyboard.type('Fresh draft'); await page.keyboard.press(MOD + '+Digit0'); await settle(page);
+  assert((await rows(page))[0] === 'Fresh draft', 'new doc not first: ' + await rows(page));
+});
+check('trashAndUndo', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  await page.keyboard.press(MOD + '+Backspace'); await settle(page);
+  assert(JSON.stringify(await rows(page)) === '["Gamma piece","Alpha piece"]', 'after trash: ' + await rows(page));
+  assert((await page.textContent('#toast')).includes('Undo'), 'no undo toast');
+  await page.keyboard.press(MOD + '+KeyZ'); await settle(page);
+  assert((await rows(page)).includes('Beta piece'), 'undo failed: ' + await rows(page));
+  await page.keyboard.press(MOD + '+Backspace'); await page.keyboard.type('trash:');
+  assert(JSON.stringify(await rows(page)) === '["Beta piece"]', 'trash view: ' + await rows(page));
+  await page.keyboard.press('Enter'); await settle(page);
+  await page.keyboard.press(MOD + '+Digit0'); await settle(page); await page.keyboard.press('Escape');
+  assert((await rows(page)).includes('Beta piece'), 'opening from trash should restore');
+});
+check('blankDocDiscarded', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  await page.keyboard.press(MOD + '+KeyN'); await settle(page); await page.keyboard.press(MOD + '+KeyW'); await settle(page);
+  assert((await rows(page)).length === 3, 'blank doc kept: ' + await rows(page));
+  assert((await docs(page)).length === 3, 'blank doc stored');
+});
+check('reopensLastDoc', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  await page.keyboard.type('alpha'); await page.keyboard.press('Enter'); await page.waitForTimeout(100);
+  await boot(page);
+  assert((await editorText(page)).startsWith('Alpha piece'), 'reopened: ' + (await editorText(page)).slice(0, 20));
 });
 
 /* ---------- run ---------- */

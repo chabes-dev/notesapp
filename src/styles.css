@@ -55,3 +55,20 @@ body.moment-edit #status { opacity: 1; }
 /* search panel (⌘F inside a document) */
 .cm-panels { background: var(--paper) !important; border-color: var(--fade) !important; font: 13px/1.4 'Duo', monospace; color: var(--ink); }
 .cm-panels input, .cm-panels button { font: inherit; }
+
+/* Library */
+#library { position: fixed; inset: 0; background: var(--paper); display: none; overflow-y: auto; }
+body.moment-library #library { display: block; }
+body.moment-library #editor, body.moment-library #status { visibility: hidden; }
+.libcol { max-width: 64ch; margin: 0 auto; padding: 14vh 24px 20vh; }
+#library input { width: 100%; border: 0; border-bottom: 1px solid var(--fade); background: transparent; font: inherit; color: var(--ink); padding: 6px 0 10px; margin-bottom: 18px; outline: none; caret-color: var(--accent); }
+#library input::placeholder { color: var(--fade); }
+.row { display: flex; align-items: baseline; gap: 16px; padding: 7px 10px; margin: 0 -10px; border-radius: 6px; cursor: default; }
+.row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .meta { font-size: .72em; color: var(--soft); white-space: nowrap; }
+.row.sel { background: color-mix(in srgb, var(--select) 70%, var(--paper)); }
+.row:hover:not(.sel) { background: color-mix(in srgb, var(--select) 30%, var(--paper)); }
+.empty { color: var(--soft); }
+
+#toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); background: var(--ink); color: var(--paper); font-size: 13px; padding: 8px 14px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
+#toast.on { opacity: 1; transform: translate(-50%, 0); }
