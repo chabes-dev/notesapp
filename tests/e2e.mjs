@@ -467,7 +467,7 @@ check('tocInRead', async ({ page }) => {
 /* ---------- B: library sidebar, folders, ⌘M, outline ---------- */
 const store = page => page.evaluate(() => window.__readStore('writer', 'docs'));
 const folderRows = page => page.evaluate(() => [...document.querySelectorAll('#library .row.folder .fname')].map(e => e.textContent));
-const moveTo = async (page, name) => { await page.keyboard.press(MOD + '+m'); await settle(page); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); };
+const moveTo = async (page, name) => { await page.keyboard.press(MOD + '+Shift+m'); await settle(page); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); };
 check('moveIntoFolder', async ({ page }) => {
   await editor(page); await page.keyboard.type('Idea one draft'); await page.waitForTimeout(500);
   await moveTo(page, 'Idea');
@@ -483,7 +483,7 @@ check('moveIntoFolder', async ({ page }) => {
   assert(!(await rows(page)).length, 'loose docs at top: ' + await rows(page));
   await page.keyboard.press('Enter'); await settle(page);                     // into Idea again
   assert((await rows(page)).length === 2, 'enter folder: ' + await rows(page));
-  await page.keyboard.press(MOD + '+m'); await settle(page); await page.keyboard.press('Enter'); await page.waitForTimeout(500);   // empty name: out of the folder
+  await page.keyboard.press(MOD + '+Shift+m'); await settle(page); await page.keyboard.press('Enter'); await page.waitForTimeout(500);   // empty name: out of the folder
   const loose = (await store(page)).filter(d => !d.folder).length;
   assert(loose === 1, 'move out: ' + loose);
 });
@@ -512,6 +512,58 @@ check('sidebarOnWideScreens', async ({ page }) => {
   assert(await page.isVisible('.cm-content'), 'editor hidden behind library');
   await page.keyboard.press(MOD + '+0'); await settle(page);
   assert(!(await libOpen(page)), '⌘0 did not close the sidebar');
+});
+
+/* ---------- C: wikilinks, content blocks, back and forward ---------- */
+const docText = async (page, prefix) => ((await store(page)).find(d => d.text.startsWith(prefix)) || {});
+const makeDoc = async (page, text) => { await page.keyboard.press(MOD + '+n'); await page.waitForTimeout(150); await page.keyboard.type(text); await page.waitForTimeout(500); };
+check('wikilinkAutocomplete', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Alpha piece\n\nFirst.'); await page.waitForTimeout(500);
+  await makeDoc(page, 'See [[Alp');
+  await page.waitForSelector('.cm-tooltip-autocomplete');
+  assert((await page.textContent('.cm-tooltip-autocomplete')).includes('Alpha piece'), 'no suggestion');
+  await page.keyboard.press('Enter'); await settle(page);
+  assert(await editorText(page) === 'See [[Alpha piece]]', 'completed: ' + await editorText(page));
+});
+check('wikilinkOpensAndBackForward', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Alpha piece\n\nFirst.'); await page.waitForTimeout(500);
+  await makeDoc(page, 'See [[Alpha piece]] now.');
+  await page.keyboard.press('Home'); for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press(MOD + '+Enter'); await page.waitForTimeout(400);
+  assert((await editorText(page)).startsWith('# Alpha piece'), 'did not open: ' + await editorText(page));
+  await page.keyboard.press(MOD + '+BracketLeft'); await page.waitForTimeout(400);
+  assert((await editorText(page)).startsWith('See [['), 'back: ' + await editorText(page));
+  await page.keyboard.press(MOD + '+BracketRight'); await page.waitForTimeout(400);
+  assert((await editorText(page)).startsWith('# Alpha piece'), 'forward: ' + await editorText(page));
+});
+check('wikilinkCreatesMissing', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Plan in a folder'); await page.waitForTimeout(500);
+  await moveTo(page, 'Ideas');
+  await page.keyboard.type(' [[Brand new idea]]'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press(MOD + '+Enter'); await page.waitForTimeout(600);
+  assert((await editorText(page)).startsWith('# Brand new idea'), 'new doc: ' + await editorText(page));
+  const d = await docText(page, '# Brand new idea');
+  assert(d.folder === 'Ideas', 'created outside the folder: ' + d.folder);
+});
+check('contentBlockAutocompleteAndRead', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Chapter one\n\nIt began in Lisbon.'); await page.waitForTimeout(500);
+  await makeDoc(page, '# Book\n\n/Chap');
+  await page.waitForSelector('.cm-tooltip-autocomplete');
+  await page.keyboard.press('Enter'); await settle(page);
+  assert((await editorText(page)).endsWith('/Chapter one'), 'block: ' + await editorText(page));
+  await page.keyboard.press(MOD + '+r'); await settle(page);
+  assert((await page.textContent('#read')).includes('It began in Lisbon.'), 'not embedded in Read');
+  await page.keyboard.press('Escape'); await settle(page);
+  await page.keyboard.press(MOD + '+Enter'); await page.waitForTimeout(400);       // ⌘↩ on a block line opens it
+  assert((await editorText(page)).startsWith('# Chapter one'), 'block did not open: ' + await editorText(page));
+});
+check('wikilinkClickInRead', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Target doc\n\nHere.'); await page.waitForTimeout(500);
+  await makeDoc(page, 'Go to [[Target doc]].');
+  await page.keyboard.press(MOD + '+r'); await settle(page);
+  await page.click('#read a.wikilink'); await page.waitForTimeout(400);
+  assert(!(await page.evaluate(() => document.body.classList.contains('moment-read'))), 'still in Read');
+  assert((await editorText(page)).startsWith('# Target doc'), 'click did not open: ' + await editorText(page));
 });
 
 /* ---------- run ---------- */

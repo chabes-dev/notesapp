@@ -36,6 +36,9 @@ body.moment-edit #editor .cm-content { padding-top: 12vh; padding-bottom: 30vh; 
 .cm-md-em { font-style: italic; }
 .cm-md-strike { text-decoration: line-through; text-decoration-color: var(--soft); }
 .cm-md-code { color: #4A4A4A; }
+.cm-wikilink { text-decoration: underline; text-decoration-color: var(--fade); text-underline-offset: 3px; }
+.cm-block-line .cm-block { color: var(--accent); }
+.read a.wikilink { color: inherit; text-decoration-style: dotted; }
 
 /* Write: one sentence in focus */
 .cm-unfocused, .cm-unfocused * { color: var(--fade) !important; transition: color .12s; }

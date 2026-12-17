@@ -46,7 +46,9 @@ Floating windows (⌘N float, ⌥⌘N rewrite), pinning, nested folders, checkli
 | ⌘/ | Key cheat sheet |
 | ⌘B ⌘I ⌘K | Wrap selection in `**`, `_`, `[]()` (still Markdown, just faster) |
 | ⇧⌘P | Preview: Read's layout live beside the text (≥900px wide; remembered on this device) |
-| ⌘M | Move the document to a folder (type a name; new names create it; empty = no folder) |
+| ⌘↩ / ⌘-click | Open the `[[wikilink]]` or `/content block` under the cursor; a missing title becomes a new document in the same folder |
+| ⌘[ ⌘] | Back / forward between documents opened by links |
+| ⇧⌘M | Move the document to a folder (type a name; new names create it; empty = no folder) |
 | ⌘D | Focus unit: sentence ⇄ paragraph (remembered on this device) |
 | ⌘1–⌘5 (Edit) | Show only nouns, verbs, adjectives, adverbs or conjunctions; same key again shows all. Also pills in Edit's footer. |
 

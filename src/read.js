@@ -9,7 +9,35 @@ const slug = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '
 let ids = new Map(), heads = [];
 const uniqueId = text => { const base = slug(text), n = (ids.get(base) || 0) + 1; ids.set(base, n); return n > 1 ? `${base}-${n}` : base; };
 
+// [[Name]] or [[Name|label]]: a link to another document (opened by the app).
+const wikilink = {
+  name: 'wikilink', level: 'inline',
+  start: src => { const i = src.indexOf('[['); return i < 0 ? undefined : i; },
+  tokenizer(src) {
+    const m = /^\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/.exec(src);
+    if (m) return { type: 'wikilink', raw: m[0], name: m[1].trim(), label: (m[2] || m[1]).trim() };
+  },
+  renderer: t => `<a class="wikilink" href="#" data-wiki="${esc(t.name)}">${esc(t.label)}</a>`,
+};
+
+// Content blocks: a line that is just /Title puts that document's text there (as in iA Writer).
+// Unknown titles stay as typed; a document never includes itself; at most 5 levels deep.
+export const blockName = line => { const m = /^\/(\S.*?)\s*$/.exec(line); return m ? m[1].replace(/\.(md|markdown|txt)$/i, '') : null; };
+export function expandBlocks(text, lookup, seen = new Set(), depth = 0) {
+  if (!lookup || depth > 5) return text;
+  let fence = false;
+  return text.split('\n').map(line => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const name = !fence && blockName(line);
+    if (!name || seen.has(name.toLowerCase())) return line;
+    const inner = lookup(name);
+    if (inner == null) return line;
+    return expandBlocks(inner, lookup, new Set([...seen, name.toLowerCase()]), depth + 1);
+  }).join('\n');
+}
+
 const md = new Marked({
+  extensions: [wikilink],
   gfm: true,
   breaks: false,
   renderer: {
@@ -28,7 +56,7 @@ const md = new Marked({
   },
 });
 
-export function renderRead(doc) {
+export function renderRead(doc, { lookup } = {}) {
   const text = String(doc.text || '');
   const lines = text.split('\n');
   const first = lines.findIndex(l => l.trim());
@@ -36,7 +64,7 @@ export function renderRead(doc) {
   const date = new Date(doc.updated || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   const { minutes } = stats(text);
   ids = new Map(); heads = [];
-  let html = md.parse(body);
+  let html = md.parse(expandBlocks(body, lookup, new Set([titleOf(text).toLowerCase()])));
   // {{TOC}} on a line of its own: the headings, linked.
   if (html.includes('<p>{{TOC}}</p>')) {
     const top = Math.min(...heads.map(h => h.depth));

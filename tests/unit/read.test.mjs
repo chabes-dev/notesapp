@@ -17,3 +17,23 @@ test('repeated headings get unique ids', () => {
 test('no {{TOC}}, no nav', () => {
   assert.doesNotMatch(renderRead({ text: '# T\n\n## A\n', updated: 0 }), /toc/);
 });
+
+const docs = { 'chapter one': '# Chapter one\n\nIt began.', 'loop': '# Loop\n\n/Loop\n\nAgain.' };
+const lookup = t => docs[t.toLowerCase()] ?? null;
+test('a /Title line embeds that document (content block)', () => {
+  const html = renderRead({ text: '# Book\n\n/Chapter one\n\nThe end.', updated: 0 }, { lookup });
+  assert.match(html, /<h1 id="chapter-one">Chapter one<\/h1>/);
+  assert.match(html, /<p>It began.<\/p>/);
+  assert.doesNotMatch(html, /\/Chapter one/);
+});
+test('content blocks: unknown titles stay text, cycles stop', () => {
+  assert.match(renderRead({ text: '# B\n\n/Nobody here', updated: 0 }, { lookup }), /\/Nobody here/);
+  const html = renderRead({ text: '# B\n\n/Loop', updated: 0 }, { lookup });
+  assert.equal((html.match(/Again\./g) || []).length, 1);
+});
+test('[[wikilinks]] render as links to documents', () => {
+  const html = renderRead({ text: '# B\n\nSee [[Chapter one]] and [[Other|that one]]. `[[code]]`', updated: 0 }, { lookup });
+  assert.match(html, /<a class="wikilink" href="#" data-wiki="Chapter one">Chapter one<\/a>/);
+  assert.match(html, /<a class="wikilink" href="#" data-wiki="Other">that one<\/a>/);
+  assert.match(html, /<code>\[\[code\]\]<\/code>/);
+});

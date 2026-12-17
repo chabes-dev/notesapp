@@ -64,7 +64,7 @@ function render() {
     if (r.kind === 'folder') return `<div class="row folder${sel}" data-key="${esc(r.key)}"><span class="fname">${esc(r.folder.name)}</span><span class="meta">${r.folder.n}</span></div>`;
     if (r.kind === 'heading') return `<div class="row heading h${r.head.depth}${sel}" data-key="${esc(r.key)}"><span class="htext">${esc(r.head.text)}</span></div>`;
     const d = r.doc, sn = snippet(d.text);
-    return `<div class="row doc${sel}${d.id === L.opts.currentId ? ' current' : ''}" data-key="${esc(r.key)}">
+    return `<div class="row doc${sel}${d.id === L.opts.currentId ? ' current' : ''}" data-key="${esc(r.key)}" draggable="true">
       <div class="line"><span class="title">${esc(titleOf(d.text))}</span><span class="meta">${r.inFolder && d.folder ? esc(d.folder) + ' · ' : ''}${esc(when(d.updated))}</span></div>
       ${sn ? `<div class="snip">${esc(sn)}</div>` : ''}
     </div>`;
@@ -114,5 +114,10 @@ export function wireLibrary({ onEscape }) {
     else if (mod && e.key === 'Backspace' && !input.value) { e.preventDefault(); const id = selectedDoc(); if (id) L.opts.onTrash(id); }   // with a query, ⌘⌫ just clears it
   });
   $('#library .rows').addEventListener('click', e => { const row = e.target.closest('.row'); if (row) activate(row.dataset.key); });
+  // Drag a document into the text to embed it as a content block.
+  $('#library .rows').addEventListener('dragstart', e => {
+    const row = e.target.closest('.row.doc'), r = row && L.shown.find(x => x.key === row.dataset.key);
+    if (r) e.dataTransfer.setData('text/plain', '/' + titleOf(r.doc.text) + '\n');
+  });
   $('#library .crumb').addEventListener('click', () => { if (L.folder) { up(); input.focus(); } });
 }

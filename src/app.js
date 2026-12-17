@@ -122,6 +122,56 @@ async function showLib() {
   setMoment('library');
   showLibrary(allDocs(), { currentId: S.doc ? S.doc.id : null, folder: S.doc ? S.doc.folder || null : undefined, onOpen: openById, onTrash: trashDoc, onHeading: openHeading });
 }
+/* ---------- links: [[wikilinks]], /content blocks, ⌘[ ⌘] ---------- */
+const live = () => allDocs().filter(d => !d.deleted && !isBlank(d));
+// Titles other documents can be linked by, newest first.
+function linkTitles() {
+  const seen = new Set(), out = [];
+  for (const d of live().sort((a, b) => b.updated - a.updated)) {
+    if (S.doc && d.id === S.doc.id) continue;
+    const t = titleOf(d.text); if (!seen.has(t.toLowerCase())) { seen.add(t.toLowerCase()); out.push(t); }
+  }
+  return out;
+}
+// The document a title points at: same folder first, then the newest.
+function findByTitle(name) {
+  const key = String(name).trim().toLowerCase(), here = S.doc ? S.doc.folder || null : null;
+  const hits = live().filter(d => titleOf(d.text).toLowerCase() === key).sort((a, b) => ((b.folder || null) === here) - ((a.folder || null) === here) || b.updated - a.updated);
+  return hits[0] || null;
+}
+const lookupText = name => { const d = findByTitle(name); return d ? (S.doc && d.id === S.doc.id && S.editor ? S.editor.getText() : d.text) : null; };
+const nav = { back: [], fwd: [] };
+const here = () => (S.doc && S.editor ? { id: S.doc.id, pos: S.editor.selection.head } : null);
+async function goTo(entry) {
+  const d = (await store.get(entry.id)) || S.docs.get(entry.id);
+  if (!d || d.deleted) return false;
+  S.docs.set(d.id, d);
+  await openDoc(d);
+  if (entry.pos != null) S.editor.jump(entry.pos);
+  return true;
+}
+// ⌘↩ on a link (or ⌘-click, or a click in Read/Preview): open it; a missing title becomes a new document beside this one.
+async function openLink(name) {
+  name = String(name).trim().slice(0, 80); if (!name) return;
+  let d = findByTitle(name), fresh = false;
+  if (!d) {
+    d = newDoc(S.doc ? S.doc.folder || null : null);
+    d.text = `# ${name}\n\n`;
+    await store.put(d); announce(d); fresh = true;
+  }
+  if (S.doc && d.id === S.doc.id) { if (document.body.classList.contains('moment-read')) leaveRead(); return; }
+  const from = here(); if (from) { nav.back.push(from); nav.fwd = []; }
+  await openDoc(d);
+  if (fresh) S.editor.jump(d.text.length);
+}
+async function history(dir) {
+  const [from, to] = dir < 0 ? [nav.back, nav.fwd] : [nav.fwd, nav.back];
+  while (from.length) {
+    const entry = from.pop(), cur = here();
+    if (await goTo(entry)) { if (cur) to.push(cur); return; }
+  }
+}
+
 // ⌘0 again: back to the text, if there is one.
 function toggleLib() {
   if (document.body.classList.contains('moment-library') && S.doc && S.editor) { setMoment(S.editor.mode); S.editor.focus(); }
@@ -133,7 +183,7 @@ async function openHeading(id, pos) {
   S.editor.jump(pos);
 }
 
-// ⌘M: move a document to a folder. Type a name (new or existing); empty takes it out of its folder.
+// ⇧⌘M: move a document to a folder. Type a name (new or existing); empty takes it out of its folder.
 let moveTarget = null, moveSel = 0;
 function folderNames() {
   const f = new Map();
@@ -200,7 +250,7 @@ async function toggleRead() {
   if (document.body.classList.contains('moment-read')) return leaveRead();
   await saveNow();
   const r = $('#read');
-  r.innerHTML = renderRead(S.doc);
+  r.innerHTML = renderRead(S.doc, { lookup: lookupText });
   r.scrollTop = 0;
   setMoment('read');
   r.focus();
@@ -213,7 +263,7 @@ function renderPreview() {
   clearTimeout(S.previewTimer);
   if (!S.doc || !S.editor || !document.body.classList.contains('split')) return;
   const p = $('#preview'), ratio = p.scrollTop / Math.max(1, p.scrollHeight - p.clientHeight);
-  p.innerHTML = renderRead({ ...S.doc, text: S.editor.getText() });
+  p.innerHTML = renderRead({ ...S.doc, text: S.editor.getText() }, { lookup: lookupText });
   syncPreview(ratio);
 }
 function syncPreview(ratio) {
@@ -256,10 +306,10 @@ function exportAll() {
 
 // ⌘/: the keys, and nothing else.
 const KEYS = [
-  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⌘M'],
+  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⇧⌘M'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
-  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
+  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
 ];
 function toggleKeys() {
   const k = $('#keys');
@@ -297,6 +347,8 @@ async function openDoc(d, mode = 'write') {
     cursor,
     onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); clearTimeout(S.previewTimer); S.previewTimer = setTimeout(renderPreview, 250); setTitle(); },
     onModeChange: m => { setMoment(m); if (m === 'edit') updateStatus(); },
+    titles: linkTitles,
+    onOpenLink: openLink,
     focusUnit: (() => { try { return localStorage.getItem('focusUnit'); } catch { return null; } })(),
     onFocusUnitChange: u => { try { localStorage.setItem('focusUnit', u); } catch {} toast(u === 'paragraph' ? 'Focus: paragraph' : 'Focus: sentence'); },
   });
@@ -344,7 +396,8 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyE' && e.shiftKey) go(exportAll);
   else if (e.code === 'Slash') go(toggleKeys);
   else if (e.code === 'Digit0' && !e.shiftKey) go(toggleLib);
-  else if (e.code === 'KeyM' && !e.shiftKey) go(openMove);
+  else if (e.code === 'KeyM' && e.shiftKey) go(openMove);          // ⌘M is macOS's minimise
+  else if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.shiftKey && !document.body.classList.contains('moment-read')) go(() => history(e.code === 'BracketLeft' ? -1 : 1));
   else if (e.code === 'KeyN' && !e.shiftKey) go(newDocNow);
   else if (e.code === 'KeyW' && !e.shiftKey) go(async () => { if (!inLib) { await closeDoc(); showLib(); } });
   else if (e.code === 'KeyR' && !e.shiftKey) go(toggleRead);
@@ -357,6 +410,8 @@ window.addEventListener('keydown', e => {
 
 // {{TOC}} links scroll inside Read or Preview instead of changing the address.
 for (const sel of ['#read', '#preview']) $(sel).addEventListener('click', e => {
+  const w = e.target.closest('a.wikilink');
+  if (w) { e.preventDefault(); if (sel === '#read') leaveRead(); openLink(w.dataset.wiki); return; }
   const a = e.target.closest('a[href^="#"]'); if (!a) return;
   e.preventDefault();
   const t = $(sel).querySelector('[id="' + CSS.escape(decodeURIComponent(a.getAttribute('href').slice(1))) + '"]');

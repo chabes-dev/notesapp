@@ -7,6 +7,8 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { search, searchKeymap } from '@codemirror/search';
+import { autocompletion } from '@codemirror/autocomplete';
+import { blockName } from './read.js';
 import { sentenceAt } from './text.js';
 import { detectLang, tagWords, styleIssues } from './analyze.js';
 
@@ -126,6 +128,47 @@ function wrap(view, before, after, cursorInAfter = 0) {
   return true;
 }
 
+/* ---------- links between documents: [[wikilinks]] and /content blocks ---------- */
+const WIKI = /\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g;
+// The document a position points at: a [[link]] around it, or a /Title line.
+function linkAt(state, pos) {
+  const line = state.doc.lineAt(pos), rel = pos - line.from;
+  for (const m of line.text.matchAll(WIKI)) if (rel >= m.index && rel <= m.index + m[0].length) return m[1].trim();
+  return blockName(line.text);
+}
+function linkDecos(view, titles) {
+  const known = new Set(titles().map(t => t.toLowerCase())), out = [];
+  for (const { from, to } of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = view.state.doc.lineAt(pos);
+      for (const m of line.text.matchAll(WIKI)) {
+        const a = line.from + m.index, b = a + m[0].length;
+        out.push(markDeco.range(a, a + 2), Decoration.mark({ class: 'cm-wikilink' }).range(a + 2, b - 2), markDeco.range(b - 2, b));
+      }
+      const name = blockName(line.text);
+      if (name && known.has(name.toLowerCase())) out.push(Decoration.line({ class: 'cm-block-line' }).range(line.from), markDeco.range(line.from, line.from + 1), Decoration.mark({ class: 'cm-block' }).range(line.from + 1, line.to));
+      pos = line.to + 1;
+    }
+  }
+  return Decoration.set(out, true);
+}
+const linkLook = titles => ViewPlugin.fromClass(class {
+  constructor(v) { this.decorations = linkDecos(v, titles); }
+  update(u) { if (u.docChanged || u.viewportChanged || u.focusChanged) this.decorations = linkDecos(u.view, titles); }
+}, { decorations: v => v.decorations });
+// Autocomplete: after [[ (any titles), and after / at the start of a line (once a letter is typed).
+const linkSource = titles => ctx => {
+  const line = ctx.state.doc.lineAt(ctx.pos), before = line.text.slice(0, ctx.pos - line.from);
+  let m = /\[\[([^\]\n|]*)$/.exec(before);
+  if (m) {
+    const closes = line.text.slice(ctx.pos - line.from).startsWith(']]');
+    return { from: ctx.pos - m[1].length, options: titles().map(t => ({ label: t, apply: closes ? t : t + ']]' })), validFor: /^[^\]\n|]*$/ };
+  }
+  m = /^\/([^\n]+)$/.exec(before);
+  if (m) return { from: line.from + 1, options: titles().map(t => ({ label: t })), validFor: /^[^\n]*$/ };
+  return null;
+};
+
 /* ---------- line formats for the touch bar: heading cycles #→##→###→none; list and quote toggle ---------- */
 function linePrefix(view, kind) {
   const { state } = view, lines = new Set();
@@ -149,7 +192,7 @@ const FORMATS = {
   heading: v => linePrefix(v, 'heading'), list: v => linePrefix(v, 'list'), quote: v => linePrefix(v, 'quote'), body: v => linePrefix(v, 'body'),
 };
 
-export function createEditor({ parent, text, cursor, focusUnit = 'sentence', onChange, onModeChange, onFocusUnitChange }) {
+export function createEditor({ parent, text, cursor, focusUnit = 'sentence', titles = () => [], onOpenLink = () => {}, onChange, onModeChange, onFocusUnitChange }) {
   let view;
   const setMode = mode => {
     if (!view || view.state.field(modeField) === mode) return;
@@ -160,6 +203,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', onC
   const keys = keymap.of([
     { key: 'Mod-e', run: () => { setMode(view.state.field(modeField) === 'write' ? 'edit' : 'write'); return true; } },
     { key: 'Mod-d', run: v => { const u = v.state.field(unitField) === 'sentence' ? 'paragraph' : 'sentence'; v.dispatch({ effects: setUnitFx.of(u) }); onFocusUnitChange && onFocusUnitChange(u); return true; } },
+    { key: 'Mod-Enter', run: v => { const name = linkAt(v.state, v.state.selection.main.head); if (!name) return false; onOpenLink(name); return true; } },
     { key: 'Mod-b', run: v => wrap(v, '**', '**') },
     { key: 'Mod-i', run: v => wrap(v, '_', '_') },
     { key: 'Mod-k', run: v => wrap(v, '[', ']()', 2) },
@@ -174,7 +218,14 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', onC
         modeField, unitField.init(() => focusUnit === 'paragraph' ? 'paragraph' : 'sentence'), keys, history(), drawSelection(), search({ top: true }),
         markdown({ base: markdownLanguage }), EditorView.lineWrapping,
         placeholder('Start writing…'),
-        markdownLook, focusMode, analysis, typewriter,
+        markdownLook, linkLook(titles), focusMode, analysis, typewriter,
+        autocompletion({ override: [linkSource(titles)], icons: false, activateOnTyping: true }),
+        EditorView.domEventHandlers({ mousedown(e, v) {      // ⌘-click a link to open it
+          if (!(e.metaKey || e.ctrlKey)) return false;
+          const pos = v.posAtCoords({ x: e.clientX, y: e.clientY }), name = pos != null && linkAt(v.state, pos);
+          if (!name) return false;
+          e.preventDefault(); onOpenLink(name); return true;
+        } }),
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'sentences' }),
         EditorView.updateListener.of(u => { if (u.docChanged && !u.transactions.every(t => t.annotation(Transaction.remote))) onChange(u.state.doc.toString()); }),
       ],

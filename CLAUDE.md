@@ -11,21 +11,21 @@ Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his n
 
 ## How it ships
 - Push to `main` → Cloudflare Workers Builds runs `npm run build`, then `npx wrangler deploy` (Worker `notesapp`, static assets from `dist/`).
-- The installed app updates itself (service worker + reload only after 4 s without typing). Never ask Marcelo to download or upload files.
+- The installed app updates itself (service worker + reload only after 4 s without typing). macOS reserves ⌘M, ⌘H, ⌘Q, ⌘` — never use them. Never ask Marcelo to download or upload files.
 - Keep `./sw.js`, its `./` scope and the manifest's `start_url`/`scope` — the installed app depends on them.
 
 ## Layout
 - `src/app.js` — boot, moments (library / write / edit / read), saving, app-level keys (capture phase), export, ⌘/ sheet, auto-update.
 - `src/editor.js` — CodeMirror 6: faded Markdown, Focus (current sentence), typewriter scroll, Edit decorations (visible range ± 2000 chars, debounced), ⌘B/⌘I/⌘K wraps, ⌘E.
 - `src/library.js` — sidebar (≥900px) or full-screen list: folders (one level; a folder exists while it holds documents), documents with snippets, the open document's outline; filter searches all folders; `trash:` view.
-- `src/read.js` — Markdown → blog HTML (marked). Raw HTML is escaped; unsafe link schemes dropped. Headings get ids; `{{TOC}}` on its own line becomes a linked contents list.
+- `src/read.js` — Markdown → blog HTML (marked). Raw HTML is escaped; unsafe link schemes dropped. Headings get ids; `{{TOC}}` on its own line becomes a linked contents list; `[[wikilinks]]` render as links; a line that is just `/Title` embeds that document (≤5 deep, no self-includes; unknown titles stay text). Export keeps the references as typed.
 - `src/text.js` — `sentenceAt`, `titleOf`, `stats`. `src/analyze.js` + `words-en.js` / `words-pt.js` — language, parts of speech (English via compromise, Portuguese by rules), style check.
 - `src/db.js` — IndexedDB `writer` (stores `docs`, `meta`) and the one-time migration from the notes app. `src/migrate.js` — TipTap JSON → Markdown.
 - `src/styles.css` — warm paper, iA Writer Duo (OFL, `src/fonts/`) for writing, Source Serif 4 for Read. Light backgrounds only; no grey that looks dirty.
 - `build.mjs` — esbuild bundle, inlines JS/CSS/fonts into `dist/index.html`, stamps the SW version.
 
 ## Keys (keep the ⌘/ sheet in `app.js` in sync)
-⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library (again: back; opens in the current doc's folder; Esc leaves the folder) · ⌘N New (same folder) · ⌘M Move to folder (empty = no folder) · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⇧⌘P Preview beside the text (wide screens, remembered) · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
+⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library (again: back; opens in the current doc's folder; Esc leaves the folder) · ⌘N New (same folder) · ⇧⌘M Move to folder (empty = no folder) · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⇧⌘P Preview beside the text (wide screens, remembered) · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · `[[Title]]` link and `/Title` content block (autocomplete; missing link title = new doc in the same folder) · ⌘↩ or ⌘-click opens the link/block under the cursor · ⌘[ ⌘] Back/forward · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
 
 ## Data rules
 - Documents: `{ id, text (Markdown), created, updated, lang, folder, deleted, source? }`. Title = first line without `#`.
