@@ -100,6 +100,15 @@ body.moment-library #editor, body.moment-library #status { visibility: hidden; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 /* Read: the blog layout */
+/* ⇧⌘P: text left, Read's layout right (wide screens only) */
+#preview { display: none; }
+@media (min-width: 900px) {
+  body.split.moment-write #editor, body.split.moment-edit #editor { right: 50%; }
+  body.split.moment-write #preview, body.split.moment-edit #preview { display: block; position: fixed; top: 0; bottom: 0; left: 50%; right: 0; overflow-y: auto; background: #FBFBFB; border-left: 1px solid #E4E4E4; }
+  body.split #status { right: 50%; }
+  #preview .read { padding: 12vh 40px 40vh; font-size: clamp(16px, .6vw + 10px, 19px); }
+}
+
 #read { position: fixed; inset: 0; background: var(--paper); display: none; overflow-y: auto; outline: none; }
 body.moment-read #read { display: block; }
 body.moment-read #editor, body.moment-read #status { visibility: hidden; }

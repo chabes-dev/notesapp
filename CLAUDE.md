@@ -25,7 +25,7 @@ Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his n
 - `build.mjs` — esbuild bundle, inlines JS/CSS/fonts into `dist/index.html`, stamps the SW version.
 
 ## Keys (keep the ⌘/ sheet in `app.js` in sync)
-⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library · ⌘N New · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
+⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library · ⌘N New · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⇧⌘P Preview beside the text (wide screens, remembered) · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⌘D Focus sentence⇄paragraph (remembered) · ⌘1–⌘5 in Edit: only nouns/verbs/adjectives/adverbs/conjunctions (again = all; also tappable pills) · ⇧⌘E Export all as .md zip · ⌘/ Keys.
 
 ## Data rules
 - Documents: `{ id, text (Markdown), created, updated, lang, folder, deleted, source? }`. Title = first line without `#`.

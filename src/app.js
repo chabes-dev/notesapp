@@ -12,7 +12,7 @@ import { showLibrary, refreshLibrary, wireLibrary } from './library.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
-const S = { docs: new Map(), doc: null, editor: null, saveTimer: 0, statTimer: 0 };
+const S = { docs: new Map(), doc: null, editor: null, saveTimer: 0, statTimer: 0, previewTimer: 0 };
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('writer') : null;   // keeps several windows in step
 const announce = d => { try { bc && bc.postMessage({ t: 'doc', doc: d }); } catch {} };
 let lastKey = 0;
@@ -143,6 +143,32 @@ async function toggleRead() {
 }
 function leaveRead() { setMoment(S.editor.mode); S.editor.focus(); }
 
+// ⇧⌘P: Read's layout live beside the text, on wide screens. Remembered on this device.
+const WIDE = window.matchMedia('(min-width: 900px)');
+function renderPreview() {
+  clearTimeout(S.previewTimer);
+  if (!S.doc || !S.editor || !document.body.classList.contains('split')) return;
+  const p = $('#preview'), ratio = p.scrollTop / Math.max(1, p.scrollHeight - p.clientHeight);
+  p.innerHTML = renderRead({ ...S.doc, text: S.editor.getText() });
+  syncPreview(ratio);
+}
+function syncPreview(ratio) {
+  const p = $('#preview');
+  if (ratio == null) { const sc = document.querySelector('#editor .cm-scroller'); if (!sc) return; ratio = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight); }
+  p.scrollTop = ratio * (p.scrollHeight - p.clientHeight);
+}
+function setSplit(on) {
+  document.body.classList.toggle('split', on);
+  try { localStorage.setItem('split', on ? '1' : ''); } catch {}
+  if (on) { renderPreview(); syncPreview(); }
+  if (S.editor) S.editor.focus();
+}
+function toggleSplit() {
+  if (!S.editor || document.body.classList.contains('moment-library') || document.body.classList.contains('moment-read')) return;
+  if (!document.body.classList.contains('split') && !WIDE.matches) return toast('Preview needs a wider window. ⌘R reads it.');
+  setSplit(!document.body.classList.contains('split'));
+}
+
 // ⇧⌘E: every document as a .md file in one zip — the safety net.
 function exportAll() {
   const files = {}, used = new Set();
@@ -165,7 +191,7 @@ function exportAll() {
 // ⌘/: the keys, and nothing else.
 const KEYS = [
   ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library', '⌘0'], ['New document', '⌘N'],
-  ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Print (in Read)', '⌘P'],
+  ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
   ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
 ];
@@ -199,7 +225,7 @@ async function openDoc(d, mode = 'write') {
     parent: $('#editor'),
     text: d.text,
     cursor,
-    onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); },
+    onChange: () => { lastKey = Date.now(); scheduleSave(); if (S.editor && S.editor.mode === 'edit') updateStatus(); clearTimeout(S.previewTimer); S.previewTimer = setTimeout(renderPreview, 250); },
     onModeChange: m => { setMoment(m); if (m === 'edit') updateStatus(); },
     focusUnit: (() => { try { return localStorage.getItem('focusUnit'); } catch { return null; } })(),
     onFocusUnitChange: u => { try { localStorage.setItem('focusUnit', u); } catch {} toast(u === 'paragraph' ? 'Focus: paragraph' : 'Focus: sentence'); },
@@ -207,6 +233,8 @@ async function openDoc(d, mode = 'write') {
   if (mode !== 'write') S.editor.setMode(mode);
   setMoment(S.editor.mode);
   S.editor.focus();
+  document.querySelector('#editor .cm-scroller').addEventListener('scroll', () => { if (document.body.classList.contains('split')) syncPreview(); }, { passive: true });
+  renderPreview();
 }
 
 /* ---------- updates: reload to the new version only while you're not typing ---------- */
@@ -248,6 +276,7 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyN' && !e.shiftKey) go(newDocNow);
   else if (e.code === 'KeyW' && !e.shiftKey) go(async () => { if (!inLib) { await closeDoc(); showLib(); } });
   else if (e.code === 'KeyR' && !e.shiftKey) go(toggleRead);
+  else if (e.code === 'KeyP' && e.shiftKey) go(toggleSplit);
   else if (e.code === 'KeyP' && !e.shiftKey && document.body.classList.contains('moment-read')) go(() => window.print());
   else if (e.code === 'KeyZ' && !e.shiftKey && inLib && undo) { const u = undo; undo = null; go(u); }
   else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
@@ -280,6 +309,7 @@ async function boot() {
   if (last && !last.deleted) await openDoc(last);
   else if (!live.length) await openDoc(newDoc());
   else showLib();
+  try { if (localStorage.getItem('split') && WIDE.matches) setSplit(true); } catch {}
   setupUpdates();
   window.__ready = true;
 }

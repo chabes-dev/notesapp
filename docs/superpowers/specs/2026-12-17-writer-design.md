@@ -22,7 +22,7 @@ The notes app turned into a notes app: lists, folders, panes, floating windows, 
 - **Same shipping as today:** offline-first, installs as an app, updates itself when he pauses typing. Push to `main` → Cloudflare deploys.
 
 ## Non-goals (v1)
-Side-by-side panes, floating windows (⌘N float, ⌥⌘N rewrite), folders and pinning in the UI, checklists as interactive boxes, rich-text toolbar, text size control, themes, sync across devices, publishing online, AI features.
+Floating windows (⌘N float, ⌥⌘N rewrite), folders and pinning in the UI, checklists as interactive boxes, rich-text toolbar, text size control, themes, sync across devices, publishing online, AI features.
 
 ## Anti-goals (failure even if it works)
 - Losing or garbling any old note.
@@ -45,6 +45,7 @@ Side-by-side panes, floating windows (⌘N float, ⌥⌘N rewrite), folders and 
 | ↑ ↓ Return | Move and open in the library |
 | ⌘/ | Key cheat sheet |
 | ⌘B ⌘I ⌘K | Wrap selection in `**`, `_`, `[]()` (still Markdown, just faster) |
+| ⇧⌘P | Preview: Read's layout live beside the text (≥900px wide; remembered on this device) |
 | ⌘D | Focus unit: sentence ⇄ paragraph (remembered on this device) |
 | ⌘1–⌘5 (Edit) | Show only nouns, verbs, adjectives, adverbs or conjunctions; same key again shows all. Also pills in Edit's footer. |
 

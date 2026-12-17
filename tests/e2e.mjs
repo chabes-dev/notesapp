@@ -411,6 +411,31 @@ check('touchFormatBar', async ({ page }) => {
   assert(await page.evaluate(() => document.activeElement.classList.contains('cm-content')), 'editor lost focus');
 }, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
+check('previewSplit', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await editor(page); await page.keyboard.type('# Split title\n\nFirst words.');
+  assert(!(await page.isVisible('#preview')), 'preview shown before asked');
+  await page.keyboard.press(MOD + '+Shift+p'); await page.waitForTimeout(400);
+  assert(await page.isVisible('#preview'), 'preview hidden');
+  assert(await page.textContent('#preview h1') === 'Split title', 'preview title');
+  await page.keyboard.type(' More *words*.'); await page.waitForTimeout(500);
+  assert((await page.innerHTML('#preview .body')).includes('<em>words</em>'), 'preview not live: ' + await page.innerHTML('#preview .body'));
+  const ed = await page.evaluate(() => document.querySelector('#editor').getBoundingClientRect().right);
+  assert(ed <= 641, 'editor not halved: ' + ed);
+  await page.waitForTimeout(500); await page.reload(); await page.waitForFunction(() => window.__ready === true); await page.waitForTimeout(400);
+  assert(await page.isVisible('#preview'), 'split not kept');
+  await page.keyboard.press(MOD + '+Shift+p'); await settle(page);
+  assert(!(await page.isVisible('#preview')), 'preview not closed');
+  assert((await editorText(page)).includes('More *words*.'), 'text: ' + await editorText(page));
+});
+check('previewNeedsWidth', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await editor(page); await page.keyboard.type('Phone.');
+  await page.keyboard.press(MOD + '+Shift+p'); await settle(page);
+  assert(!(await page.isVisible('#preview')), 'split on a phone');
+  assert((await page.textContent('#toast')).includes('wider'), 'no hint: ' + await page.textContent('#toast'));
+});
+
 /* ---------- run ---------- */
 const only = process.argv.slice(2);
 let failed = 0;
