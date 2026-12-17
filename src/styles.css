@@ -72,3 +72,33 @@ body.moment-library #editor, body.moment-library #status { visibility: hidden; }
 
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); background: var(--ink); color: var(--paper); font-size: 13px; padding: 8px 14px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* Read: the blog layout */
+#read { position: fixed; inset: 0; background: var(--paper); display: none; overflow-y: auto; outline: none; }
+body.moment-read #read { display: block; }
+body.moment-read #editor, body.moment-read #status { visibility: hidden; }
+.read { max-width: 66ch; margin: 0 auto; padding: 16vh 24px 22vh; font: 400 clamp(18px, .9vw + 10px, 21px)/1.6 'Source Serif 4', Georgia, serif; color: var(--ink); font-feature-settings: 'kern', 'liga', 'onum'; hanging-punctuation: first; }
+.read header { margin-bottom: 2.6em; }
+.read h1 { font-weight: 600; font-size: 2.6em; line-height: 1.08; letter-spacing: -.015em; margin: 0 0 .45em; text-wrap: balance; }
+.read .meta { font: 13px/1.4 'Duo', monospace; letter-spacing: .02em; color: var(--soft); margin: 0; }
+.read .body > :first-child { margin-top: 0; }
+.read p, .read ul, .read ol, .read blockquote, .read pre { margin: 0 0 1.1em; }
+.read h2 { font-weight: 600; font-size: 1.45em; line-height: 1.2; margin: 2em 0 .6em; }
+.read h3 { font-weight: 600; font-size: 1.12em; margin: 1.6em 0 .5em; }
+.read a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.read blockquote { border-left: 3px solid var(--fade); padding-left: 1em; margin-left: 0; color: #4B4840; font-style: italic; }
+.read code { font: .86em 'Duo', monospace; background: color-mix(in srgb, var(--select) 35%, var(--paper)); padding: .1em .3em; border-radius: 3px; }
+.read pre { font: .82em/1.5 'Duo', monospace; background: color-mix(in srgb, var(--select) 25%, var(--paper)); padding: 1em 1.2em; border-radius: 6px; overflow-x: auto; }
+.read pre code { background: none; padding: 0; }
+.read hr { border: 0; text-align: center; margin: 2.2em 0; }
+.read hr::after { content: '· · ·'; color: var(--soft); letter-spacing: .4em; }
+.read li { margin: .25em 0; }
+.read li input[type=checkbox] { margin-right: .5em; }
+.read img { max-width: 100%; }
+
+@media print {
+  body { overflow: visible; }
+  #editor, #library, #status, #toast { display: none !important; }
+  #read { position: static; display: block !important; overflow: visible; }
+  .read { padding: 0; max-width: none; font-size: 11.5pt; }
+}

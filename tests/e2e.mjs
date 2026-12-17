@@ -224,6 +224,39 @@ check('reopensLastDoc', async ({ page }) => {
   assert((await editorText(page)).startsWith('Alpha piece'), 'reopened: ' + (await editorText(page)).slice(0, 20));
 });
 
+/* ---------- Task 7: Read ---------- */
+const inRead = page => page.evaluate(() => document.body.classList.contains('moment-read'));
+check('readRendersBlog', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Hello\n\nSome **bold** words.');
+  await page.keyboard.press(MOD + '+KeyR'); await settle(page);
+  assert(await inRead(page), 'not in read');
+  const r = await page.evaluate(() => ({ h1: [...document.querySelectorAll('#read h1')].map(e => e.textContent), strong: document.querySelector('#read strong')?.textContent, meta: document.querySelector('#read .meta')?.textContent }));
+  assert(JSON.stringify(r.h1) === '["Hello"]', 'h1: ' + JSON.stringify(r.h1));
+  assert(r.strong === 'bold', 'strong: ' + r.strong);
+  assert(/min read/.test(r.meta || ''), 'meta: ' + r.meta);
+});
+check('readEscapesHtml', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Title\n\n<script>window.__x=1</script> and <b>tag</b> [x](javascript:alert(1))');
+  await page.keyboard.press(MOD + '+KeyR'); await settle(page);
+  const r = await page.evaluate(() => ({ scripts: document.querySelectorAll('#read script').length, b: document.querySelectorAll('#read b').length, x: window.__x, text: document.querySelector('#read').textContent, bad: [...document.querySelectorAll('#read a')].filter(a => /^javascript:/i.test(a.getAttribute('href') || '')).length }));
+  assert(r.scripts === 0 && r.b === 0 && r.x === undefined, 'html rendered: ' + JSON.stringify(r));
+  assert(r.text.includes('<script>'), 'html not shown as text');
+  assert(r.bad === 0, 'javascript: link kept');
+});
+check('readEscReturns', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Back to work.');
+  await page.keyboard.press(MOD + '+KeyR'); await settle(page);
+  assert(await inRead(page), 'not in read');
+  await page.keyboard.press('Escape'); await settle(page);
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'esc did not return');
+  await page.keyboard.type(' More');
+  assert((await editorText(page)).includes('Back to work. More'), 'editor not focused: ' + await editorText(page));
+  await page.keyboard.press(MOD + '+KeyE'); await page.keyboard.press(MOD + '+KeyR'); await settle(page);
+  assert(await inRead(page), 'not in read from edit');
+  await page.keyboard.press(MOD + '+KeyR'); await settle(page);
+  assert(await page.evaluate(() => document.body.classList.contains('moment-edit')), '⌘R should return to edit');
+});
+
 /* ---------- run ---------- */
 const only = process.argv.slice(2);
 let failed = 0;

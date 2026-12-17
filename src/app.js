@@ -1,8 +1,12 @@
 import './styles.css';
+import '@fontsource/source-serif-4/latin-400.css';
+import '@fontsource/source-serif-4/latin-400-italic.css';
+import '@fontsource/source-serif-4/latin-600.css';
 import { store, migrateOldNotes } from './db.js';
 import { createEditor } from './editor.js';
 import { stats, titleOf } from './text.js';
 import { detectLang } from './analyze.js';
+import { renderRead } from './read.js';
 import { showLibrary, refreshLibrary, wireLibrary } from './library.js';
 
 const $ = s => document.querySelector(s);
@@ -81,6 +85,19 @@ async function trashDoc(id) {
   await store.put(d);
   toast(`“${titleOf(d.text)}” moved to trash · ⌘Z Undo`, async () => { d.deleted = 0; refreshLibrary(allDocs(), d.id); toast('Restored'); await store.put(d); });
 }
+// Read: ⌘R opens the blog layout of the open document; ⌘R or Esc goes back to where you were.
+async function toggleRead() {
+  if (!S.doc || !S.editor) return;
+  if (document.body.classList.contains('moment-read')) return leaveRead();
+  await saveNow();
+  const r = $('#read');
+  r.innerHTML = renderRead(S.doc);
+  r.scrollTop = 0;
+  setMoment('read');
+  r.focus();
+}
+function leaveRead() { setMoment(S.editor.mode); S.editor.focus(); }
+
 async function newDocNow() { await closeDoc(); await openDoc(newDoc()); }
 
 async function openDoc(d, mode = 'write') {
@@ -127,12 +144,15 @@ function setupUpdates() {
 window.addEventListener('keydown', e => {
   lastKey = Date.now();
   const mod = e.metaKey || e.ctrlKey;
+  if (e.key === 'Escape' && document.body.classList.contains('moment-read')) { e.preventDefault(); leaveRead(); return; }
   if (!mod || e.altKey) return;
   const go = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
   const inLib = document.body.classList.contains('moment-library');
   if (e.code === 'Digit0' && !e.shiftKey) go(showLib);
   else if (e.code === 'KeyN' && !e.shiftKey) go(newDocNow);
   else if (e.code === 'KeyW' && !e.shiftKey) go(async () => { if (!inLib) { await closeDoc(); showLib(); } });
+  else if (e.code === 'KeyR' && !e.shiftKey) go(toggleRead);
+  else if (e.code === 'KeyP' && !e.shiftKey && document.body.classList.contains('moment-read')) go(() => window.print());
   else if (e.code === 'KeyZ' && !e.shiftKey && inLib && undo) { const u = undo; undo = null; go(u); }
   else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input').select(); });
 }, true);
