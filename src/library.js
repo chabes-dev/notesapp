@@ -118,17 +118,19 @@ function render() {
     if (r.kind === 'archive') return `<div class="row folder arch${sel}" data-key="archive"><span class="fname">Archive</span><span class="meta">${r.n}</span></div>`;
     if (r.kind === 'heading') return `<div class="row heading h${r.head.depth}${sel}" data-key="${esc(r.key)}"><span class="htext">${esc(r.head.text)}</span></div>`;
     const d = r.doc, sn = snippet(d.text);
+    if (L.editing && L.editing.key === r.key) return `<div class="row doc editing" data-key="${esc(r.key)}"><input class="dedit" value="${esc(titleOf(d.text))}" spellcheck="false"></div>`;
     return `<div class="row doc${sel}${d.id === L.opts.currentId ? ' current' : ''}" data-key="${esc(r.key)}" draggable="true">
       <div class="line"><span class="title">${esc(titleOf(d.text))}</span><span class="meta">${r.showFolder && d.folder ? esc(d.folder) + ' · ' : ''}${esc(when(d.updated))}</span></div>
       ${sn ? `<div class="snip">${esc(sn)}</div>` : ''}
     </div>`;
   }).join('') : `<p class="empty">${L.query ? 'Nothing matches.' : L.folder ? 'Empty folder. ⌘N writes in it.' : 'No documents yet. ⌘N starts one.'}</p>`;
+  const de = list.querySelector('.dedit'); if (de) { de.focus(); de.select(); }
   const s = list.querySelector('.sel'); if (s) s.scrollIntoView({ block: 'nearest' });
   const f = $('#library .folders .frow.sel'); if (f) f.scrollIntoView({ block: 'nearest' });
 }
 
-export function showLibrary(docs, folders, { query = L.query, currentId = null, folder, onOpen, onTrash, onHeading, onFolder } = {}) {
-  L.docs = docs; L.folders = folders; L.query = query; L.opts = { onOpen, onTrash, onHeading, onFolder, currentId };
+export function showLibrary(docs, folders, { query = L.query, currentId = null, folder, onOpen, onTrash, onHeading, onFolder, onRename, onContext } = {}) {
+  L.docs = docs; L.folders = folders; L.query = query; L.opts = { onOpen, onTrash, onHeading, onFolder, onRename, onContext, currentId };
   if (folder !== undefined) { L.folder = folder; L.fsel = folder == null ? 'all' : 'f:' + folder; if (folder && archived().has(folder)) L.showArchive = true; }
   L.col = 'files'; L.editing = null;
   L.sel = currentId ? 'd:' + currentId : L.sel;
@@ -140,6 +142,14 @@ export function showLibrary(docs, folders, { query = L.query, currentId = null, 
 export function refreshLibrary(docs, selectId, folders) { L.docs = docs; if (folders) L.folders = folders; if (selectId) L.sel = 'd:' + selectId; if (!L.editing) render(); }
 export const selectedDoc = () => (L.col === 'files' && L.sel && L.sel.startsWith('d:') ? L.sel.slice(2) : null);
 export const currentFolder = () => (L.folder === ARCHIVE ? null : L.folder);
+// Right-click menu actions.
+export function startRename(key) {
+  if (key.startsWith('f:') && !two()) { const from = key.slice(2); promptFolder(from, name => { if (name && name !== from) L.opts.onFolder({ type: 'rename', from, name }); }); return; }
+  if (key.startsWith('f:')) { L.col = 'folders'; L.fsel = key; }
+  else { L.col = 'files'; L.sel = key; }
+  L.editing = { key }; render();
+}
+export function showFolder(name) { if (two()) { setFolderView(name == null ? 'all' : 'f:' + name); L.col = 'files'; } else { L.folder = name; L.sel = null; } render(); }
 export function startNewFolder() { if (two()) { L.col = 'folders'; } L.editing = { key: 'new' }; render(); if (!two()) promptFolder('', name => name && L.opts.onFolder({ type: 'create', name })); }
 
 // One column has no folder list to type into: ask in a small prompt instead.
@@ -183,6 +193,12 @@ function activateFolder(key) {
 function up() { const f = L.folder; L.folder = null; L.sel = f && f !== ARCHIVE ? 'f:' + f : 'archive'; render(); }
 function finishEdit(commit) {
   const ed = L.editing; if (!ed) return;
+  if (ed.key.startsWith('d:')) {
+    const de = $('#library .dedit'), title = de ? de.value.trim() : '';
+    L.editing = null;
+    if (commit && title) L.opts.onRename(ed.key.slice(2), title);
+    render(); $('#library input.find').focus(); return;
+  }
   const input = $('#library .fedit'), name = input ? input.value.trim().slice(0, 60) : '';
   L.editing = null;
   if (commit && name) {
@@ -233,6 +249,34 @@ export function wireLibrary({ onEscape }) {
   });
   folders.addEventListener('focusout', e => { if (e.target.classList.contains('fedit')) setTimeout(() => L.editing && finishEdit(true), 0); });
   // Drag a document: onto a folder to move it there, or into the text to embed it as a content block.
+  rows.addEventListener('keydown', e => {
+    if (!e.target.classList.contains('dedit')) return;
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finishEdit(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finishEdit(false); }
+  });
+  rows.addEventListener('focusout', e => { if (e.target.classList.contains('dedit')) setTimeout(() => L.editing && finishEdit(true), 0); });
+  // Right-click: the row under the pointer becomes the selection, then the app shows its menu.
+  const ctx = (e, what) => { e.preventDefault(); L.opts.onContext && L.opts.onContext(what, e.clientX, e.clientY); };
+  rows.addEventListener('contextmenu', e => {
+    if (e.target.closest('.dedit')) return;
+    const row = e.target.closest('.row');
+    if (!row) return;
+    L.col = 'files'; L.sel = row.dataset.key; render();
+    const k = row.dataset.key;
+    if (k.startsWith('d:')) ctx(e, { type: 'doc', id: k.slice(2) });
+    else if (k.startsWith('f:')) ctx(e, { type: 'folder', name: k.slice(2), archived: archived().has(k.slice(2)) });
+    else if (k.startsWith('h:')) ctx(e, { type: 'doc', id: k.split(':')[1] });
+    else ctx(e, { type: 'blank' });
+  });
+  folders.addEventListener('contextmenu', e => {
+    if (e.target.closest('.fedit')) return;
+    const row = e.target.closest('.frow');
+    const k = row && row.dataset.key;
+    if (k && k.startsWith('f:')) { L.col = 'folders'; setFolderView(k); render(); ctx(e, { type: 'folder', name: k.slice(2), archived: archived().has(k.slice(2)) }); }
+    else ctx(e, { type: 'blank' });
+  });
+  $('#library').addEventListener('contextmenu', e => { if (!e.defaultPrevented && !e.target.closest('input')) ctx(e, { type: 'blank' }); });   // empty space
   rows.addEventListener('dragstart', e => {
     const row = e.target.closest('.row.doc'), r = row && L.shown.find(x => x.key === row.dataset.key);
     if (!r) return;

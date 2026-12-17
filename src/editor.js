@@ -273,6 +273,8 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
     find: () => { openSearchPanel(view); },
     jump: pos => { const p = Math.max(0, Math.min(view.state.doc.length, pos)); view.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: 'center' }) }); view.focus(); },
     format: kind => { FORMATS[kind] && FORMATS[kind](view); view.focus(); },
+    get selectedText() { const r = view.state.selection.main; return view.state.sliceDoc(r.from, r.to); },
+    insert: text => { view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: 'input.paste' }); view.focus(); },
     getText: () => view.state.doc.toString(),
     focus: () => view.focus(),
     destroy: () => view.destroy(),

@@ -665,6 +665,72 @@ check('hangingMarks', async ({ page }) => {
   assert(parseFloat(ti) < 0, 'heading marks not hanging: ' + ti);
 });
 
+/* ---------- right-click menus ---------- */
+const menuItems = page => page.evaluate(() => { const m = document.querySelector('#ctxmenu'); return m && !m.hidden ? [...m.querySelectorAll('button')].map(b => b.querySelector('span').textContent) : null; });
+const pickItem = (page, label) => page.click(`#ctxmenu button:has-text("${label}")`);
+check('rightClickRenamesDoc', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Old title\n\nBody text.'); await page.waitForTimeout(500);
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  await page.click('#library .row.doc', { button: 'right' }); await settle(page);
+  const items = await menuItems(page);
+  assert(items && items.includes('Rename') && items.includes('Move to trash'), 'doc menu: ' + items);
+  await pickItem(page, 'Rename'); await settle(page);
+  assert(await page.isVisible('#library .dedit'), 'no title field');
+  await page.keyboard.press(MOD + '+a'); await page.keyboard.type('New title'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+  const d = (await store(page)).find(x => x.text.includes('Body text.'));
+  assert(d.text === '# New title\n\nBody text.', 'stored: ' + JSON.stringify(d.text));
+  assert((await editorText(page)).startsWith('# New title'), 'open editor not updated: ' + await editorText(page));
+  assert((await rows(page))[0] === 'New title', 'list: ' + await rows(page));
+});
+check('rightClickFolderRenameAndArchive', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Folder doc'); await page.waitForTimeout(500);
+  await moveTo(page, 'Alpha');
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  await page.click('#library .frow[data-folder="Alpha"]', { button: 'right' }); await settle(page);
+  await pickItem(page, 'Rename'); await settle(page);
+  await page.keyboard.press(MOD + '+a'); await page.keyboard.type('Beta'); await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+  assert((await store(page)).find(x => x.text === 'Folder doc').folder === 'Beta', 'doc folder not renamed');
+  await page.click('#library .frow[data-folder="Beta"]', { button: 'right' }); await settle(page);
+  await pickItem(page, 'Archive'); await page.waitForTimeout(500);
+  assert(!(await folderRows(page)).includes('Beta'), 'not archived: ' + await folderRows(page));
+});
+check('rightClickBlankNewFolder', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Something'); await page.waitForTimeout(500);
+  await page.keyboard.press(MOD + '+0'); await settle(page);
+  const box = await page.locator('#library .libcol').boundingBox();
+  await page.mouse.click(box.x + 40, box.y + box.height - 60, { button: 'right' }); await settle(page);
+  assert(JSON.stringify(await menuItems(page)) === '["New document","New folder"]', 'blank menu: ' + await menuItems(page));
+  await pickItem(page, 'New folder'); await settle(page);
+  await page.keyboard.type('From menu'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  assert((await folderRows(page)).includes('From menu'), 'folder: ' + await folderRows(page));
+});
+check('rightClickFormatsText', async ({ page }) => {
+  await editor(page); await page.keyboard.type('make this bold'); await page.keyboard.press('Shift+Home'); await settle(page);
+  const line = await page.locator('.cm-line').first().boundingBox();
+  await page.mouse.click(line.x + 20, line.y + line.height / 2, { button: 'right' }); await settle(page);
+  const items = await menuItems(page);
+  assert(items && items.includes('Bold') && items.includes('Copy'), 'text menu: ' + items);
+  await pickItem(page, 'Bold'); await settle(page);
+  assert(await editorText(page) === '**make this bold**', 'bold: ' + await editorText(page));
+  await page.keyboard.type('!');
+  assert((await editorText(page)).includes('!'), 'focus not back in the text');
+  // keyboard: open, Esc closes, typing goes on in the text
+  await page.mouse.click(line.x + 20, line.y + line.height / 2, { button: 'right' }); await settle(page);
+  await page.keyboard.press('Escape'); await settle(page);
+  assert(await menuItems(page) === null, 'Esc did not close');
+  await page.keyboard.type('?'); assert((await editorText(page)).includes('?'), 'typing after Esc lost');
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'Esc left Write');
+});
+check('secondRightClickIsChromes', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Speling here'); await settle(page);
+  const line = await page.locator('.cm-line').first().boundingBox();
+  const x = line.x + 30, y = line.y + line.height / 2;
+  await page.mouse.click(x, y, { button: 'right' }); await settle(page);
+  assert(await menuItems(page), 'first right-click: no menu');
+  const prevented = await page.evaluate(([x, y]) => { const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }); document.elementFromPoint(x, y).dispatchEvent(ev); return ev.defaultPrevented; }, [x, y]);
+  assert(!prevented && await menuItems(page) === null, 'second right-click did not hand over to Chrome');
+});
+
 /* ---------- run ---------- */
 const only = process.argv.slice(2);
 let failed = 0;

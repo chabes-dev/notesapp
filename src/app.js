@@ -8,7 +8,8 @@ import { stats, titleOf } from './text.js';
 import { detectLang } from './analyze.js';
 import { renderRead } from './read.js';
 import { zipSync, strToU8 } from 'fflate';
-import { showLibrary, refreshLibrary, wireLibrary, selectedDoc, currentFolder, startNewFolder } from './library.js';
+import { showLibrary, refreshLibrary, wireLibrary, selectedDoc, currentFolder, startNewFolder, startRename, showFolder } from './library.js';
+import { showMenu, closeMenu, menuOpen, menuAt } from './menu.js';
 
 const $ = s => document.querySelector(s);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -157,7 +158,7 @@ async function showLib() {
   if (S.editor) await saveNow();
   setMoment('library');
   document.body.classList.add('side');
-  showLibrary(allDocs(), S.folders, { currentId: S.doc ? S.doc.id : null, folder: S.doc ? S.doc.folder || null : undefined, onOpen: openById, onTrash: trashDoc, onHeading: openHeading, onFolder });
+  showLibrary(allDocs(), S.folders, { currentId: S.doc ? S.doc.id : null, folder: S.doc ? S.doc.folder || null : undefined, onOpen: openById, onTrash: trashDoc, onHeading: openHeading, onFolder, onRename: renameDoc, onContext: libraryMenu });
 }
 /* ---------- links: [[wikilinks]], /content blocks, ⌘[ ⌘] ---------- */
 const live = () => allDocs().filter(d => !d.deleted && !isBlank(d));
@@ -248,9 +249,9 @@ function renderMove() {
   const opts = moveOptions(); moveSel = Math.max(0, Math.min(moveSel, opts.length - 1));
   $('#move .opts').innerHTML = opts.map((o, i) => `<div class="opt${i === moveSel ? ' sel' : ''}" data-i="${i}">${o.label.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</div>`).join('');
 }
-function openMove() {
+function openMove(id) {
   const inLib = document.body.classList.contains('moment-library');
-  moveTarget = inLib ? selectedDoc() : S.doc && S.doc.id;
+  moveTarget = typeof id === 'string' ? id : inLib ? selectedDoc() : S.doc && S.doc.id;
   if (!moveTarget || document.body.classList.contains('moment-read')) return;
   const box = $('#move'); box.hidden = false; moveSel = 0;
   const input = $('#move input'); input.value = ''; renderMove(); input.focus();
@@ -352,7 +353,7 @@ const KEYS = [
   ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⇧⌘M'], ['New folder', '⌥⌘N'], ['Rename · archive a folder (in Library)', 'Return · ⌘⌫'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
-  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
+  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['Rename · format · move, by mouse', 'Right-click'], ['These keys', '⌘/'], ['Back', 'Esc'],
 ];
 function toggleKeys() {
   const k = $('#keys');
@@ -429,6 +430,7 @@ function setupUpdates() {
 // App-level keys, in the capture phase so they win over the editor.
 window.addEventListener('keydown', e => {
   lastKey = Date.now();
+  if (menuOpen()) return;                       // the right-click menu has the keys
   const mod = e.metaKey || e.ctrlKey;
   if (e.key === 'Escape' && !$('#keys').hidden) { e.preventDefault(); e.stopPropagation(); closeKeys(); return; }
   if (e.key === 'Escape' && document.body.classList.contains('moment-read')) { e.preventDefault(); leaveRead(); return; }
@@ -452,6 +454,85 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyF' && !e.shiftKey && inLib) go(() => { $('#library input.find').select(); });
   else if (/^Digit[1-5]$/.test(e.code) && !e.shiftKey && document.body.classList.contains('moment-edit')) go(() => setFilter(POS[+e.code.slice(5) - 1][0]));
 }, true);
+
+/* ---------- right-click menus: every action with its key, so you can click before you know the keys ---------- */
+const COARSE = window.matchMedia('(pointer: coarse)');
+const backToLib = () => { const i = $('#library input.find'); if (i && document.body.classList.contains('moment-library')) i.focus(); };
+
+// Rename a document = rewrite its first line (a heading keeps its #).
+async function renameDoc(id, title) {
+  const d = S.docs.get(id); if (!d) return;
+  title = title.replace(/\s*\n\s*/g, ' ').trim(); if (!title) return;
+  const nl = d.text.indexOf('\n'), first = nl < 0 ? d.text : d.text.slice(0, nl), rest = nl < 0 ? '' : d.text.slice(nl);
+  const m = first.match(/^(#{1,6}\s+)/);
+  const text = (m ? m[1] : '') + title + rest;
+  if (text === d.text) return;
+  if (S.doc && S.doc.id === id && S.editor) { S.editor.replaceText(text); await saveNow(); }
+  else { d.text = text; d.updated = Date.now(); await store.put(d); announce(d); }
+  refreshLibrary(allDocs(), id, S.folders); setTitle();
+}
+
+function libraryMenu(what, x, y) {
+  let items;
+  if (what.type === 'doc') {
+    const id = what.id;
+    items = [
+      { label: 'Open', key: '↩', run: () => openById(id) },
+      { label: 'Rename', run: () => startRename('d:' + id) },
+      { label: 'Move to folder…', key: '⇧⌘M', run: () => openMove(id) },
+      null,
+      { label: 'Move to trash', key: '⌘⌫', run: () => trashDoc(id).then(backToLib) },
+    ];
+  } else if (what.type === 'folder') {
+    const name = what.name;
+    items = [
+      { label: 'New document here', key: '⌘N', run: async () => { await closeDoc(); await openDoc(newDoc(name)); } },
+      { label: 'Rename', key: '↩', run: () => startRename('f:' + name) },
+      { label: what.archived ? 'Bring back from archive' : 'Archive', key: '⌘⌫', run: () => onFolder({ type: 'archive', name }).then(backToLib) },
+      null,
+      { label: 'New folder', key: '⌥⌘N', run: newFolder },
+    ];
+  } else {
+    items = [
+      { label: 'New document', key: '⌘N', run: newDocNow },
+      { label: 'New folder', key: '⌥⌘N', run: newFolder },
+    ];
+  }
+  showMenu(x, y, items, { onClose: backToLib });
+}
+
+function textMenu(x, y) {
+  const ed = S.editor, has = !!ed.selectedText, m = ed.mode, f = k => () => ed.format(k);
+  const copy = () => navigator.clipboard.writeText(ed.selectedText).catch(() => document.execCommand('copy'));
+  showMenu(x, y, [
+    { label: 'Cut', key: '⌘X', disabled: !has, run: async () => { await copy(); ed.insert(''); } },
+    { label: 'Copy', key: '⌘C', disabled: !has, run: async () => { await copy(); ed.focus(); } },
+    { label: 'Paste', key: '⌘V', run: async () => { try { ed.insert(await navigator.clipboard.readText()); } catch { ed.focus(); toast('Paste with ⌘V'); } } },
+    null,
+    { label: 'Bold', key: '⌘B', run: f('bold') },
+    { label: 'Italic', key: '⌘I', run: f('italic') },
+    { label: 'Strikethrough', key: '~~', run: f('strike') },
+    { label: 'Link', key: '⌘K', run: f('link') },
+    { label: 'Heading', key: '#', run: f('heading') },
+    { label: 'List', key: '-', run: f('list') },
+    { label: 'Quote', key: '>', run: f('quote') },
+    null,
+    { label: m === 'write' ? 'Edit · syntax and style' : 'Back to Write', key: '⌘E', run: () => { ed.setMode(m === 'write' ? 'edit' : 'write'); ed.focus(); } },
+    { label: 'Read', key: '⌘R', run: toggleRead },
+    ...(WIDE.matches ? [{ label: document.body.classList.contains('split') ? 'Hide preview' : 'Preview beside', key: '⇧⌘P', run: toggleSplit }] : []),
+    null,
+    { label: 'Right-click again for spelling', disabled: true },
+  ], { onClose: () => ed.focus() });
+}
+
+$('#editor').addEventListener('contextmenu', e => {
+  if (!S.editor || COARSE.matches || document.body.classList.contains('moment-read')) return;
+  const a = menuAt();
+  if (a && Math.abs(a.x - e.clientX) < 8 && Math.abs(a.y - e.clientY) < 8) { closeMenu(false); return; }   // second right-click: Chrome's own menu (spelling)
+  e.preventDefault();
+  if (document.body.classList.contains('moment-library')) setMoment(S.editor.mode);
+  textMenu(e.clientX, e.clientY);
+});
 
 /* ---------- chrome: top bar and counts are there until you type; typing also closes the sidebar (focus mode).
    A mouse nudge brings back the bar and counts; ⌘0 or the bar's button brings back the sidebar. ---------- */

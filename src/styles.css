@@ -242,3 +242,15 @@ kbd { font: inherit; color: var(--ink); }
 
 /* never scroll sideways: long words wrap */
 .cm-content, .read { overflow-wrap: anywhere; }
+
+/* Right-click menu: actions with their keys */
+#ctxmenu { position: fixed; z-index: 20; min-width: 230px; background: #FFF; border: 1px solid #E2E2E2; border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .12); padding: 5px; font: 13px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: var(--ink); outline: none; }
+#ctxmenu[hidden] { display: none; }
+#ctxmenu button { display: flex; width: 100%; justify-content: space-between; gap: 18px; padding: 6px 10px; border: 0; border-radius: 5px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: default; }
+#ctxmenu button.sel { background: var(--accent); color: #FFF; }
+#ctxmenu button.sel kbd { color: #FFF; }
+#ctxmenu button:disabled { color: var(--fade); }
+#ctxmenu kbd { color: var(--soft); font: inherit; }
+#ctxmenu hr { border: 0; border-top: 1px solid #EEE; margin: 4px 6px; }
+.dedit { width: 100%; font: inherit; font-weight: 700; color: var(--ink); background: #FFF; border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px; outline: none; }
+.row.doc.editing { padding-top: 10px; padding-bottom: 10px; }
