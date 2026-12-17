@@ -7,6 +7,7 @@ import { createEditor } from './editor.js';
 import { stats, titleOf } from './text.js';
 import { detectLang } from './analyze.js';
 import { renderRead } from './read.js';
+import { zipSync, strToU8 } from 'fflate';
 import { showLibrary, refreshLibrary, wireLibrary } from './library.js';
 
 const $ = s => document.querySelector(s);
@@ -98,6 +99,48 @@ async function toggleRead() {
 }
 function leaveRead() { setMoment(S.editor.mode); S.editor.focus(); }
 
+// ⇧⌘E: every document as a .md file in one zip — the safety net.
+function exportAll() {
+  const files = {}, used = new Set();
+  for (const d of allDocs().filter(d => !d.deleted && !isBlank(d)).sort((a, b) => b.updated - a.updated)) {
+    const base = titleOf(d.text).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '').trim().slice(0, 80) || 'Untitled';
+    let name = base, n = 2;
+    while (used.has(name.toLowerCase())) name = `${base} ${n++}`;
+    used.add(name.toLowerCase());
+    files[name + '.md'] = [strToU8(d.text), { mtime: new Date(d.updated) }];
+  }
+  const blob = new Blob([zipSync(files)], { type: 'application/zip' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `writer-${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast(`Exported ${Object.keys(files).length} documents`);
+}
+
+// ⌘/: the keys, and nothing else.
+const KEYS = [
+  ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library', '⌘0'], ['New document', '⌘N'],
+  ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Print (in Read)', '⌘P'],
+  ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
+  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Export all as Markdown', '⇧⌘E'], ['These keys', '⌘/'], ['Back', 'Esc'],
+];
+function toggleKeys() {
+  const k = $('#keys');
+  if (!k.hidden) return closeKeys();
+  k.innerHTML = '<div class="keybox">' + KEYS.map(([a, b]) => `<div class="krow"><span>${a}</span><kbd>${b}</kbd></div>`).join('') + '</div>';
+  k.hidden = false;
+}
+function closeKeys() {
+  $('#keys').hidden = true;
+  if (document.body.classList.contains('moment-library')) $('#library input').focus();
+  else if (S.editor && !document.body.classList.contains('moment-read')) S.editor.focus();
+}
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
 async function newDocNow() { await closeDoc(); await openDoc(newDoc()); }
 
 async function openDoc(d, mode = 'write') {
@@ -144,11 +187,15 @@ function setupUpdates() {
 window.addEventListener('keydown', e => {
   lastKey = Date.now();
   const mod = e.metaKey || e.ctrlKey;
+  if (e.key === 'Escape' && !$('#keys').hidden) { e.preventDefault(); e.stopPropagation(); closeKeys(); return; }
   if (e.key === 'Escape' && document.body.classList.contains('moment-read')) { e.preventDefault(); leaveRead(); return; }
   if (!mod || e.altKey) return;
   const go = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
   const inLib = document.body.classList.contains('moment-library');
-  if (e.code === 'Digit0' && !e.shiftKey) go(showLib);
+  if (e.code === 'KeyF' && e.ctrlKey && e.metaKey) go(toggleFullscreen);
+  else if (e.code === 'KeyE' && e.shiftKey) go(exportAll);
+  else if (e.code === 'Slash') go(toggleKeys);
+  else if (e.code === 'Digit0' && !e.shiftKey) go(showLib);
   else if (e.code === 'KeyN' && !e.shiftKey) go(newDocNow);
   else if (e.code === 'KeyW' && !e.shiftKey) go(async () => { if (!inLib) { await closeDoc(); showLib(); } });
   else if (e.code === 'KeyR' && !e.shiftKey) go(toggleRead);

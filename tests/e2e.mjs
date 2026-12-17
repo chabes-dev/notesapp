@@ -257,6 +257,59 @@ check('readEscReturns', async ({ page }) => {
   assert(await page.evaluate(() => document.body.classList.contains('moment-edit')), '⌘R should return to edit');
 });
 
+/* ---------- Task 8: export, cheat sheet, offline, phone width ---------- */
+check('exportZip', async ({ page }) => {
+  await seedTitles(page);
+  await page.evaluate(n => window.__putStore('notes-app', 'notes', n), oldNote('d', 'Alpha piece\nsame title, different doc', { updated: T0 }));
+  await boot(page);
+  await page.keyboard.type('gamma'); await page.keyboard.press(MOD + '+Backspace'); await settle(page);
+  await page.keyboard.press('Escape');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.keyboard.press(MOD + '+Shift+KeyE')]);
+  assert(/^writer-\d{4}-\d{2}-\d{2}\.zip$/.test(dl.suggestedFilename()), 'name: ' + dl.suggestedFilename());
+  const { unzipSync, strFromU8 } = require('fflate');
+  const files = unzipSync(fs.readFileSync(await dl.path()));
+  const names = Object.keys(files).sort();
+  assert(JSON.stringify(names) === '["Alpha piece 2.md","Alpha piece.md","Beta piece.md"]', 'files: ' + names);
+  assert(strFromU8(files['Beta piece.md']).startsWith('Beta piece'), 'content');
+});
+check('cheatSheetMatchesKeys', async ({ page }) => {
+  await editor(page);
+  await page.keyboard.press(MOD + '+Slash'); await settle(page);
+  const text = await page.evaluate(() => document.querySelector('#keys')?.innerText || '');
+  for (const k of ['⌘E', '⌘R', '⌘0', '⌘N', '⌘F', '⌃⌘F', '⌘W', '⌘P', '⌘⌫', 'Return', '⌘/', '⌘B', '⌘I', '⌘K', '⇧⌘E'])
+    assert(text.includes(k), 'missing ' + k + ' in: ' + text);
+  await page.keyboard.press('Escape'); await settle(page);
+  assert(!(await page.isVisible('#keys')), 'Esc did not close the sheet');
+  await page.keyboard.type('still typing');
+  assert((await editorText(page)).includes('still typing'), 'focus not back in editor');
+});
+check('offlineReopen', async ({ page, ctx }) => {
+  await editor(page); await page.keyboard.type('Offline words.');
+  await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(800);
+  await ctx.setOffline(true);
+  await page.reload(); await page.waitForFunction(() => window.__ready === true, null, { timeout: 8000 });
+  assert((await editorText(page)).includes('Offline words.'), 'offline: ' + await editorText(page));
+});
+check('iphoneWidth', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seedTitles(page); await boot(page);
+  const wide = () => page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, ...[...document.querySelectorAll('#library, #read, .cm-scroller')].filter(e => e.offsetParent || getComputedStyle(e).display !== 'none').map(e => e.scrollWidth - e.clientWidth)]);
+  let w = await wide(); assert(w[0] <= w[1] && w.slice(2).every(x => x <= 1), 'library scrolls sideways: ' + w);
+  await page.keyboard.press('Enter'); await settle(page);
+  await page.keyboard.type(' averyveryverylongwordwithoutanyspacesatalltoseewhetheritwraps'); w = await wide();
+  assert(w[0] <= w[1] && w.slice(2).every(x => x <= 1), 'write scrolls sideways: ' + w);
+  await page.keyboard.press(MOD + '+KeyR'); await settle(page); w = await wide();
+  assert(w[0] <= w[1] && w.slice(2).every(x => x <= 1), 'read scrolls sideways: ' + w);
+});
+check('noSettingsAnywhere', async ({ page }) => {
+  await seedTitles(page); await boot(page);
+  const html = await page.evaluate(() => document.body.innerText + ' ' + document.title);
+  assert(!/settings|preferences/i.test(html), 'found settings/preferences');
+  assert(await page.title() === 'Writer', 'title: ' + await page.title());
+  const man = await (await page.request.get(URL0 + '/manifest.webmanifest')).json();
+  assert(man.name === 'Writer' && man.start_url === './' && man.scope === './', 'manifest: ' + JSON.stringify(man));
+});
+
 /* ---------- run ---------- */
 const only = process.argv.slice(2);
 let failed = 0;

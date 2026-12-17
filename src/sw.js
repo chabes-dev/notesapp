@@ -1,7 +1,7 @@
 // Offline-first service worker.
 // Hosts like Cloudflare redirect /index.html -> /, and Chrome refuses to show a saved
 // redirect, so every response is stored as a plain copy and the page shell lives at './'.
-const CACHE = 'notes-%VERSION%';
+const CACHE = 'writer-%VERSION%';
 const SHELL = './';
 const FILES = [SHELL, './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
 
@@ -42,7 +42,7 @@ self.addEventListener('fetch', e => {
     if (cached) { e.waitUntil(fresh); return cached; }       // instant, works offline
     const res = await fresh;
     if (res) return plain(res);
-    return new Response('<p style="font:16px sans-serif;padding:40px">Offline and not cached yet. Open Notes once while online.</p>',
+    return new Response('<p style="font:16px sans-serif;padding:40px">Offline and not cached yet. Open Writer once while online.</p>',
       { status: 503, headers: { 'content-type': 'text/html' } });
   })());
 });

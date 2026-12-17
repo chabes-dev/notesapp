@@ -102,3 +102,14 @@ body.moment-read #editor, body.moment-read #status { visibility: hidden; }
   #read { position: static; display: block !important; overflow: visible; }
   .read { padding: 0; max-width: none; font-size: 11.5pt; }
 }
+
+/* ⌘/ keys */
+#keys { position: fixed; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--paper) 82%, transparent); z-index: 10; }
+#keys[hidden] { display: none; }
+.keybox { width: min(440px, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--fade); border-radius: 10px; padding: 18px 22px; box-shadow: 0 12px 40px rgba(38, 37, 31, .12); font-size: 14px; }
+.krow { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+.krow span { color: var(--soft); }
+kbd { font: inherit; color: var(--ink); }
+
+/* never scroll sideways: long words wrap */
+.cm-content, .read { overflow-wrap: anywhere; }

@@ -1,22 +1,38 @@
-# Notes app — guide for Claude
+# Writer — guide for Claude
 
-Marcelo's personal notes app (Apple Notes–like, Spark-style minimal writing). Single-page app, no backend.
+Marcelo's personal writing app, inspired by iA Writer for Mac. It replaced his notes app in place (same repo, Worker, URL and installed app). Single-page app, no backend. Spec: `docs/superpowers/specs/2026-12-17-writer-design.md`.
+
+## Principles (rules, not suggestions)
+1. **No preferences.** No settings, toggles, themes, font or size controls. It is how it is.
+2. **One sentence at a time** in Write.
+3. **No mouse needed.** Every action has a key.
+4. **Markdown is the structure**, visible but faded. No formatting menus or toolbars.
+5. **Writing and editing are separate moments**: Write (focus, typewriter) → Edit (⌘E: parts of speech, style check, counts) → Read (⌘R: blog layout).
 
 ## How it ships
 - Push to `main` → Cloudflare Workers Builds runs `npm run build`, then `npx wrangler deploy` (Worker `notesapp`, static assets from `dist/`).
-- The installed app picks the new version up on its own (service worker + auto-refresh when the user pauses typing). Never ask Marcelo to download/upload files.
+- The installed app updates itself (service worker + reload only after 4 s without typing). Never ask Marcelo to download or upload files.
+- Keep `./sw.js`, its `./` scope and the manifest's `start_url`/`scope` — the installed app depends on them.
 
 ## Layout
-- `src/app.js` — everything: IndexedDB storage, TipTap editor, panes (side by side), sidebar, sync between windows, auto-update.
-- `src/styles.css` — look (warm paper, Fraunces/IBM Plex, sage accent). Light backgrounds only; no grey that looks dirty.
-- `src/sw.js` — offline service worker. Shell is cached under `./` and every cached response is stored as a non-redirected copy (Cloudflare redirects /index.html → /; a saved redirect makes Chrome show ERR_FAILED).
-- Keyboard shortcuts mirror Apple Notes (support.apple.com/guide/notes/apd46c25187e/mac). Editor ones live in `appleBindings()` and run through `editorProps.handleKeyDown` so they beat TipTap's defaults (e.g. TipTap's ⇧⌘7 = numbered; Apple's = bulleted). App-level ones are in the capture-phase `keydown` listener. ⌘/ shows the cheat sheet — keep it in sync.
-- Floating rewrite window (⌥⌘N): `openSandbox()` — Document Picture-in-Picture (always on top), falls back to a popup. Copies the selection (or current paragraph); Replace / Insert below / Start over. Target range is remapped through every transaction of the source editor.
-- ⌘N = new note in a floating 500×600 window (`floatingNote()`, a full `Pane` living in a Document PiP window; `FLOATS` list). Only one PiP can float: a new one docks the previous note into the main window as a pane. Without PiP (Arc, or `localStorage.sandboxPopup=1` in tests) each ⌘N opens a blank popup that hosts a pane — many allowed. The pencil button still creates a note in the main window. Floating panes are never `S.active`; reach them with `livePanes()`. Auto-update waits until no floating window is open. Cross-window DOM: never use `instanceof Element` (each window has its own realm).
-- `build.mjs` — esbuild bundle, inlines JS/CSS/latin fonts into `dist/index.html`, stamps the SW version.
+- `src/app.js` — boot, moments (library / write / edit / read), saving, app-level keys (capture phase), export, ⌘/ sheet, auto-update.
+- `src/editor.js` — CodeMirror 6: faded Markdown, Focus (current sentence), typewriter scroll, Edit decorations (visible range ± 2000 chars, debounced), ⌘B/⌘I/⌘K wraps, ⌘E.
+- `src/library.js` — the document list, filter, keyboard, `trash:` view.
+- `src/read.js` — Markdown → blog HTML (marked). Raw HTML is escaped; unsafe link schemes dropped.
+- `src/text.js` — `sentenceAt`, `titleOf`, `stats`. `src/analyze.js` + `words-en.js` / `words-pt.js` — language, parts of speech (English via compromise, Portuguese by rules), style check.
+- `src/db.js` — IndexedDB `writer` (stores `docs`, `meta`) and the one-time migration from the notes app. `src/migrate.js` — TipTap JSON → Markdown.
+- `src/styles.css` — warm paper, iA Writer Duo (OFL, `src/fonts/`) for writing, Source Serif 4 for Read. Light backgrounds only; no grey that looks dirty.
+- `build.mjs` — esbuild bundle, inlines JS/CSS/fonts into `dist/index.html`, stamps the SW version.
 
-## Rules
-- Notes are local-only data. Never change the IndexedDB name (`notes-app`) or note shape in a breaking way without a migration — it would wipe his notes.
-- Indentation is a block attribute (`indent`), never a mark, so formatting can't reset it.
-- Discuss changes with Marcelo before implementing them.
-- Test in headless Chromium before pushing (typing, indent+bold, panes, reload persistence, offline reopen).
+## Keys (keep the ⌘/ sheet in `app.js` in sync)
+⌘E Write⇄Edit · ⌘R Read (Esc/⌘R back) · ⌘0 Library · ⌘N New · ⌘F Find (filter in Library, search in a doc) · ⌃⌘F Full screen · ⌘W Close doc (never the app) · ⌘P Print (in Read) · ⌘⌫ Trash (Library only; in a doc it deletes to line start) · ⌘Z Undo trash · ↑ ↓ Return in Library · ⌘B ⌘I ⌘K · ⇧⌘E Export all as .md zip · ⌘/ Keys.
+
+## Data rules
+- Documents: `{ id, text (Markdown), created, updated, lang, folder, deleted, source? }`. Title = first line without `#`.
+- **Never write to, upgrade or delete the old `notes-app` database.** It is his backup. Migration only reads it; ids are kept, so it is idempotent; for 14 days it re-imports notes edited in a still-open notes-app window unless the writer copy was edited.
+- Never change the `writer` database name or document shape in a breaking way without a migration.
+- Blank documents are never stored.
+
+## Working with Marcelo
+- Discuss changes before implementing them.
+- Test before pushing: `npm test` (unit) and `npm run e2e` (headless Chromium: migration, typing, focus, typewriter, Edit, keys, library, Read, export, offline reopen, iPhone width).
