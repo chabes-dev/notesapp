@@ -383,13 +383,19 @@ check('syntaxFilter', async ({ page }) => {
   await page.keyboard.press(MOD + '+2'); await settle(page);       // verbs only
   assert(await color('.cm-pos-noun') === ink, 'noun still coloured under verb filter');
   assert(await color('.cm-pos-verb') !== ink, 'verb lost its colour');
-  assert(await page.evaluate(() => document.querySelector('#status .pill.on').dataset.pos) === 'verb', 'pill not marked');
   await page.keyboard.press(MOD + '+2'); await settle(page);       // again: all
   assert(await color('.cm-pos-noun') === noun, 'filter not cleared');
-  await page.click('#status .pill[data-pos="adj"]'); await settle(page);
-  assert(await color('.cm-pos-noun') === ink && await color('.cm-pos-adj') !== ink, 'pill click did not filter');
   assert((await editorText(page)).startsWith('Alice found'), 'text changed');
 });
+check('syntaxPillsOnTouch', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Alice found a beautiful key and quickly left.');
+  await page.keyboard.press(MOD + '+e'); await page.waitForTimeout(400);
+  const color = sel => page.evaluate(s => getComputedStyle(document.querySelector(s)).color, sel);
+  const ink = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-content')).color);
+  await page.tap('#status .pill[data-pos="adj"]'); await settle(page);
+  assert(await color('.cm-pos-noun') === ink && await color('.cm-pos-adj') !== ink, 'pill tap did not filter');
+  assert(await page.evaluate(() => document.querySelector('#status .pill.on').dataset.pos) === 'adj', 'pill not marked');
+}, { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 check('noFormatBarOnDesktop', async ({ page }) => {
   await editor(page);
   assert(!(await page.isVisible('#fmt')), 'format bar visible on desktop');
@@ -644,8 +650,8 @@ check('chromeGoesAwayWhenTyping', async ({ page }) => {
   assert(await page.evaluate(() => !!document.activeElement.closest('#editor')), 'focus not back in the text');
   await page.keyboard.press(MOD + '+e'); await settle(page);
   await page.mouse.move(640, 420); await page.mouse.move(700, 440); await settle(page);
-  const status = () => page.evaluate(() => getComputedStyle(document.querySelector('#status')).opacity);
-  assert(await status() === '1', 'counts hidden in Edit before typing');
+  const status = () => page.evaluate(() => getComputedStyle(document.querySelector('#fbar')).opacity);
+  assert(await status() === '1', 'bottom bar hidden before typing');
   await page.keyboard.type('x'); await page.waitForTimeout(400);
   assert(!(await shown()) && await status() === '0', 'chrome stayed while typing');
   await page.mouse.move(500, 300); await page.mouse.move(540, 320); await page.waitForTimeout(400);
@@ -690,6 +696,75 @@ check('clickingALineDoesNotBounce', async ({ page }) => {
   assert(Math.abs(y - (await page.evaluate(() => innerHeight / 2))) < 40, 'clicked line not centred after release: ' + y);
   const before = scrolls; await page.waitForTimeout(600);
   assert(scrolls === before, 'still scrolling after release');
+});
+/* ---------- iA's bottom bar and ≡ menu ---------- */
+let nudgeX = 600;
+const nudge = async page => { nudgeX = nudgeX === 600 ? 640 : 600; await page.mouse.move(nudgeX, 300); await page.mouse.move(nudgeX + 20, 320); await page.waitForTimeout(150); };
+const lineText = page => page.evaluate(() => { const n = getSelection().focusNode; const el = n && (n.nodeType === 1 ? n : n.parentElement); const l = el && el.closest('.cm-line'); return l ? l.textContent : null; });
+check('bottomBarFormats', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Title words'); await settle(page);
+  await page.mouse.move(600, 300); await page.mouse.move(640, 320); await settle(page);
+  assert(await page.isVisible('#fbar'), 'no bottom bar');
+  assert(await page.evaluate(() => document.querySelector('#fbar [data-f="body"]').classList.contains('on')), 'Body not marked');
+  await nudge(page); await page.click('#fbar [data-f="heading"]'); await settle(page);
+  await page.click('#ctxmenu button:has-text("Heading 2")'); await settle(page);
+  assert(await lineText(page) === '## Title words', 'heading 2: ' + await lineText(page));
+  assert(await page.textContent('#fbar [data-f="heading"]') === 'Heading 2' && await page.evaluate(() => document.querySelector('#fbar [data-f="heading"]').classList.contains('on')), 'heading not marked');
+  await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('Do this');
+  await nudge(page); await page.click('#fbar [data-f="list"]'); await settle(page);
+  await page.click('#ctxmenu button:has-text("Task list")'); await settle(page);
+  assert(await lineText(page) === '- [ ] Do this', 'task: ' + await lineText(page));
+  assert(await page.textContent('#fbar [data-f="list"]') === 'Task', 'list label');
+  await nudge(page); await page.click('#fbar [data-f="footnote"]'); await settle(page); await page.keyboard.type('A note.');
+  await nudge(page); await page.click('#fbar [data-f="toc"]'); await settle(page);
+  await nudge(page); await page.click('#fbar [data-f="table"]'); await settle(page);
+  const t = await editorText(page);
+  assert(t.includes('- [ ] Do this[^1]') && t.includes('[^1]: A note.') && t.includes('{{TOC}}') && t.includes('| --- | --- |'), 'inserted: ' + JSON.stringify(t));
+  assert(await page.evaluate(() => !!document.activeElement.closest('#editor')), 'focus left the text');
+});
+check('counterPicksAFigure', async ({ page }) => {
+  await editor(page); await page.keyboard.type('One two three. Four five!'); await page.waitForTimeout(400);
+  await page.mouse.move(600, 300); await page.mouse.move(640, 320); await settle(page);
+  assert(await page.textContent('#fbar .fb-count') === '5 words', 'counter: ' + await page.textContent('#fbar .fb-count'));
+  await page.click('#fbar .fb-count'); await settle(page);
+  const items = await menuItems(page);
+  for (const bit of ['characters', 'without spaces', '5 words', '2 sentences', 'reading time', '0 of 0 tasks']) assert(items.some(i => i.includes(bit)), `missing “${bit}”: ` + items);
+  await page.click('#ctxmenu button:has-text("sentences")'); await settle(page);
+  assert(await page.textContent('#fbar .fb-count') === '2 sentences', 'not switched');
+  await page.reload(); await page.waitForFunction(() => window.__ready === true); await page.waitForTimeout(400);
+  assert(await page.textContent('#fbar .fb-count') === '2 sentences', 'not remembered: ' + await page.textContent('#fbar .fb-count'));
+});
+check('menuSyntaxWhileWriting', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Alice found a beautiful key and it was basically fine.'); await page.waitForTimeout(400);
+  const color = sel => page.evaluate(s => { const e = document.querySelector(s); return e && getComputedStyle(e).color; }, sel);
+  const ink = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-content')).color);
+  assert(!(await page.$('.cm-pos-noun')), 'colours in Write before asking');
+  await page.mouse.move(600, 8); await page.mouse.move(640, 12); await settle(page);
+  await page.click('#topbar [data-a="menu"]'); await page.click('[data-m="syn:noun"]'); await page.click('[data-m="sty:filler"]'); await page.waitForTimeout(500);
+  assert(await page.isVisible('#topbar .tb-menu'), 'menu closed after a switch');
+  assert(await page.evaluate(() => document.body.classList.contains('moment-write')), 'left Write');
+  assert(await color('.cm-pos-noun') !== ink, 'nouns not coloured in Write');
+  assert(await color('.cm-pos-verb') === ink || (await color('.cm-pos-verb')) === (await color('.cm-unfocused')), 'verbs coloured though not ticked');
+  assert(await page.evaluate(() => getComputedStyle(document.querySelector('.cm-issue-filler')).textDecorationLine) === 'line-through', 'filler not struck');
+  await page.reload(); await page.waitForFunction(() => window.__ready === true); await page.waitForTimeout(500);
+  assert(await color('.cm-pos-noun') !== ink, 'choice not remembered');
+});
+check('focusAndTypewriterSwitches', async ({ page }) => {
+  await editor(page); await page.keyboard.type('First sentence. Second sentence.'); await settle(page);
+  assert(await page.$('.cm-unfocused'), 'focus not on by default');
+  await page.mouse.move(600, 8); await page.mouse.move(640, 12); await settle(page);
+  await page.click('#topbar [data-a="focus"]'); await settle(page);
+  assert(!(await page.$('.cm-unfocused')), 'focus button did not turn it off');
+  await page.keyboard.press(MOD + '+d'); await settle(page);
+  assert(await page.$('.cm-unfocused'), '⌘D did not bring focus back');
+  await page.mouse.move(600, 8); await page.mouse.move(640, 14); await settle(page);
+  await page.click('#topbar [data-a="menu"]'); await page.click('[data-m="typewriter"]'); await settle(page);
+  assert(JSON.parse(await page.evaluate(() => localStorage.getItem('view'))).typewriter === false, 'typewriter not off');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press(MOD + '+End'); for (let i = 0; i < 30; i++) await page.keyboard.press('Enter');
+  await page.keyboard.type('Bottom line'); await settle(page);
+  const y = await page.evaluate(() => { const n = getSelection().focusNode; const el = n.nodeType === 1 ? n : n.parentElement; return el.closest('.cm-line').getBoundingClientRect().top; });
+  assert(Math.abs(y - (await page.evaluate(() => innerHeight / 2))) > 60, 'still centring with typewriter off: ' + y);
 });
 /* ---------- right-click menus ---------- */
 const menuItems = page => page.evaluate(() => { const m = document.querySelector('#ctxmenu'); return m && !m.hidden ? [...m.querySelectorAll('button')].map(b => b.querySelector('span').textContent) : null; });

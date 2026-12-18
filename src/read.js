@@ -20,6 +20,31 @@ const wikilink = {
   renderer: t => `<a class="wikilink" href="#" data-wiki="${esc(t.name)}">${esc(t.label)}</a>`,
 };
 
+// Footnotes: [^id] in the text, and a line "[^id]: note" anywhere. Numbered by first use, listed at the end.
+let notes = new Map(), noteOrder = [];
+const footnoteRef = {
+  name: 'footnoteRef', level: 'inline',
+  start: src => { const i = src.indexOf('[^'); return i < 0 ? undefined : i; },
+  tokenizer(src) {
+    const m = /^\[\^([^\]\s]+)\]/.exec(src);
+    if (m && notes.has(m[1])) return { type: 'footnoteRef', raw: m[0], id: m[1] };
+  },
+  renderer: t => {
+    let n = noteOrder.indexOf(t.id) + 1; if (!n) { noteOrder.push(t.id); n = noteOrder.length; }
+    return `<sup class="fnref"><a href="#fn-${esc(slug(t.id))}" id="fnref-${esc(slug(t.id))}">${n}</a></sup>`;
+  },
+};
+function takeNotes(text) {
+  notes = new Map(); noteOrder = [];
+  let fence = false;
+  return text.split('\n').filter(line => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const m = !fence && /^\[\^([^\]\s]+)\]:\s?(.*)$/.exec(line);
+    if (m) { notes.set(m[1], m[2]); return false; }
+    return true;
+  }).join('\n');
+}
+
 // Content blocks: a line that is just /Title puts that document's text there (as in iA Writer).
 // Unknown titles stay as typed; a document never includes itself; at most 5 levels deep.
 export const blockName = line => { const m = /^\/(\S.*?)\s*$/.exec(line); return m ? m[1].replace(/\.(md|markdown|txt)$/i, '') : null; };
@@ -37,7 +62,7 @@ export function expandBlocks(text, lookup, seen = new Set(), depth = 0) {
 }
 
 const md = new Marked({
-  extensions: [wikilink],
+  extensions: [wikilink, footnoteRef],
   gfm: true,
   breaks: false,
   renderer: {
@@ -64,7 +89,8 @@ export function renderRead(doc, { lookup } = {}) {
   const date = new Date(doc.updated || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   const { minutes } = stats(text);
   ids = new Map(); heads = [];
-  let html = md.parse(expandBlocks(body, lookup, new Set([titleOf(text).toLowerCase()])));
+  let html = md.parse(takeNotes(expandBlocks(body, lookup, new Set([titleOf(text).toLowerCase()]))));
+  if (noteOrder.length) html += `<section class="footnotes"><ol>${noteOrder.map(id => `<li id="fn-${esc(slug(id))}">${md.parseInline(notes.get(id))} <a href="#fnref-${esc(slug(id))}" class="back">↩</a></li>`).join('')}</ol></section>`;
   // {{TOC}} on a line of its own: the headings, linked.
   if (html.includes('<p>{{TOC}}</p>')) {
     const top = Math.min(...heads.map(h => h.depth));

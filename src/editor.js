@@ -19,6 +19,12 @@ const modeField = StateField.define({
 });
 
 // Focus unit: the sentence (default) or the paragraph, flipped with ⌘D.
+// What the ≡ menu switches: typewriter scrolling, and syntax/style colours while writing.
+const setOptsFx = StateEffect.define();
+const optsField = StateField.define({
+  create: () => ({ typewriter: true, analyze: false }),
+  update: (v, tr) => { for (const e of tr.effects) if (e.is(setOptsFx)) v = { ...v, ...e.value }; return v; },
+});
 const setUnitFx = StateEffect.define();
 const unitField = StateField.define({
   create: () => 'sentence',
@@ -70,7 +76,7 @@ const markdownLook = ViewPlugin.fromClass(class {
 /* ---------- Write: focus on the current sentence ---------- */
 const fade = Decoration.mark({ class: 'cm-unfocused' });
 function focusDecos(view) {
-  if (view.state.field(modeField) !== 'write') return Decoration.none;
+  if (view.state.field(modeField) !== 'write' || view.state.field(unitField) === 'off') return Decoration.none;
   const { state } = view, head = state.selection.main.head;
   const [a, b] = state.field(unitField) === 'paragraph' ? paragraphAt(state.doc, head) : sentenceRange(state.doc, head);
   const out = [];
@@ -102,7 +108,7 @@ const focusMode = ViewPlugin.fromClass(class {
 // under the pointer, which moves the cursor, which scrolls again (the text bounced up and down).
 // The line is centred once, after the button is released.
 const typewriter = EditorState.transactionExtender.of(tr => {
-  if (tr.state.field(modeField) !== 'write' || !(tr.docChanged || tr.selection)) return null;
+  if (tr.state.field(modeField) !== 'write' || !tr.state.field(optsField).typewriter || !(tr.docChanged || tr.selection)) return null;
   if (tr.isUserEvent('select.pointer')) return null;
   return { effects: EditorView.scrollIntoView(tr.newSelection.main.head, { y: 'center' }) };
 });
@@ -114,7 +120,7 @@ const centreAfterClick = ViewPlugin.fromClass(class {
       setTimeout(() => {                              // after CodeMirror has finished its own mouse selection
         const v = this.view;
         if (v.inputState && v.inputState.mouseSelection) return;
-        if (v.state.field(modeField) !== 'write' || !v.state.selection.main.empty) return;
+        if (v.state.field(modeField) !== 'write' || !v.state.field(optsField).typewriter || !v.state.selection.main.empty) return;
         v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) });
       }, 0);
     };
@@ -126,7 +132,7 @@ const centreAfterClick = ViewPlugin.fromClass(class {
 /* ---------- Edit: parts of speech + style check on what's visible ---------- */
 const MARGIN = 2000;
 function analysisDecos(view) {
-  if (view.state.field(modeField) !== 'edit') return Decoration.none;
+  if (view.state.field(modeField) !== 'edit' && !view.state.field(optsField).analyze) return Decoration.none;
   const doc = view.state.doc, out = [], done = [];
   for (const { from, to } of view.visibleRanges) {
     const a = doc.lineAt(Math.max(0, from - MARGIN)).from, b = doc.lineAt(Math.min(doc.length, to + MARGIN)).to;
@@ -141,7 +147,7 @@ function analysisDecos(view) {
 const analysis = ViewPlugin.fromClass(class {
   constructor(v) { this.view = v; this.decorations = analysisDecos(v); this.timer = 0; }
   update(u) {
-    const modeChanged = u.transactions.some(t => t.effects.some(e => e.is(setModeFx)));
+    const modeChanged = u.transactions.some(t => t.effects.some(e => e.is(setModeFx) || e.is(setOptsFx)));
     if (modeChanged) { this.decorations = analysisDecos(u.view); return; }
     if (u.docChanged) this.decorations = this.decorations.map(u.changes);
     if (u.docChanged || u.viewportChanged) {
@@ -213,10 +219,13 @@ function linePrefix(view, kind) {
   for (const r of state.selection.ranges) for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) lines.add(n);
   const changes = [];
   for (const n of lines) {
-    const line = state.doc.line(n), m = /^(#{1,6} |[-*+] |> )?/.exec(line.text)[0];
-    let next;
+    const line = state.doc.line(n), m = /^(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/.exec(line.text)[0];
+    let next, h;
     if (kind === 'heading') next = m.startsWith('#') ? (m.length < 4 ? '#'.repeat(m.length) + ' ' : '') : '# ';
-    else if (kind === 'list') next = m === '- ' || m === '* ' || m === '+ ' ? '' : '- ';
+    else if ((h = /^h([1-6])$/.exec(kind))) next = m === '#'.repeat(+h[1]) + ' ' ? '' : '#'.repeat(+h[1]) + ' ';
+    else if (kind === 'list') next = /^[-*+] $/.test(m) ? '' : '- ';
+    else if (kind === 'olist') next = /^\d+[.)] $/.test(m) ? '' : '1. ';
+    else if (kind === 'task') next = /\[[ xX]\] $/.test(m) ? '' : '- [ ] ';
     else if (kind === 'quote') next = m === '> ' ? '' : '> ';
     else next = '';
     changes.push({ from: line.from, to: line.from + m.length, insert: next });
@@ -225,12 +234,43 @@ function linePrefix(view, kind) {
   view.dispatch({ changes: set, selection: state.selection.map(set, 1), userEvent: 'input' });
   return true;
 }
+// Insert a block on its own lines at the cursor (table, {{TOC}}).
+function insertBlock(view, block, cursorAt) {
+  const { state } = view, r = state.selection.main, line = state.doc.lineAt(r.head);
+  const before = line.text.trim() ? '\n\n' : '', at = line.text.trim() ? line.to : line.from;
+  const after = at < state.doc.length ? '\n\n' : '\n';
+  view.dispatch({ changes: { from: at, insert: before + block + after }, selection: { anchor: at + before.length + cursorAt }, userEvent: 'input', scrollIntoView: true });
+  return true;
+}
+// Footnote: [^n] at the cursor, its note at the end of the text, and the cursor there to write it.
+function footnote(view) {
+  const { state } = view, text = state.doc.toString();
+  let n = 1; while (text.includes(`[^${n}]`)) n++;
+  const at = state.selection.main.to, ref = `[^${n}]`, def = `${text.endsWith('\n') ? '' : '\n'}\n[^${n}]: `;
+  view.dispatch({ changes: [{ from: at, insert: ref }, { from: state.doc.length, insert: def }], selection: { anchor: state.doc.length + ref.length + def.length }, userEvent: 'input', scrollIntoView: true });
+  return true;
+}
 const FORMATS = {
   bold: v => wrap(v, '**', '**'), italic: v => wrap(v, '_', '_'), strike: v => wrap(v, '~~', '~~'), link: v => wrap(v, '[', ']()', 2),
-  heading: v => linePrefix(v, 'heading'), list: v => linePrefix(v, 'list'), quote: v => linePrefix(v, 'quote'), body: v => linePrefix(v, 'body'),
+  wikilink: v => wrap(v, '[[', ']]'), footnote,
+  table: v => insertBlock(v, '| Column | Column |\n| --- | --- |\n| Text | Text |', 2),
+  toc: v => insertBlock(v, '{{TOC}}', 7),
+  heading: v => linePrefix(v, 'heading'), list: v => linePrefix(v, 'list'), olist: v => linePrefix(v, 'olist'), task: v => linePrefix(v, 'task'),
+  quote: v => linePrefix(v, 'quote'), body: v => linePrefix(v, 'body'),
+  h1: v => linePrefix(v, 'h1'), h2: v => linePrefix(v, 'h2'), h3: v => linePrefix(v, 'h3'), h4: v => linePrefix(v, 'h4'), h5: v => linePrefix(v, 'h5'), h6: v => linePrefix(v, 'h6'),
 };
+// The kind of line the cursor is on, for the format bar.
+export function blockKind(text) {
+  let m;
+  if ((m = /^(#{1,6}) /.exec(text))) return 'h' + m[1].length;
+  if (/^[-*+] \[[ xX]\] /.test(text)) return 'task';
+  if (/^[-*+] /.test(text)) return 'list';
+  if (/^\d+[.)] /.test(text)) return 'olist';
+  if (/^> /.test(text)) return 'quote';
+  return 'body';
+}
 
-export function createEditor({ parent, text, cursor, focusUnit = 'sentence', titles = () => [], onOpenLink = () => {}, onChange, onModeChange, onFocusUnitChange }) {
+export function createEditor({ parent, text, cursor, focusUnit = 'sentence', opts = {}, titles = () => [], onOpenLink = () => {}, onChange, onModeChange, onFocusUnitChange, onCursor }) {
   let view;
   const setUnit = u => { if (view.state.field(unitField) === u) return; view.dispatch({ effects: setUnitFx.of(u) }); onFocusUnitChange && onFocusUnitChange(u); };
   const setMode = mode => {
@@ -241,7 +281,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
   };
   const keys = keymap.of([
     { key: 'Mod-e', run: () => { setMode(view.state.field(modeField) === 'write' ? 'edit' : 'write'); return true; } },
-    { key: 'Mod-d', run: v => { setUnit(v.state.field(unitField) === 'sentence' ? 'paragraph' : 'sentence'); return true; } },
+    { key: 'Mod-d', run: v => { setUnit(v.state.field(unitField) === 'sentence' ? 'paragraph' : 'sentence'); return true; } },   // from off: sentence
     { key: 'Mod-Enter', run: v => { const name = linkAt(v.state, v.state.selection.main.head); if (!name) return false; onOpenLink(name); return true; } },
     { key: 'Mod-b', run: v => wrap(v, '**', '**') },
     { key: 'Mod-i', run: v => wrap(v, '_', '_') },
@@ -254,7 +294,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
     state: EditorState.create({
       doc: text,
       extensions: [
-        modeField, unitField.init(() => focusUnit === 'paragraph' ? 'paragraph' : 'sentence'), keys, history(), drawSelection(), search({ top: true }),
+        modeField, unitField.init(() => focusUnit === 'paragraph' || focusUnit === 'off' ? focusUnit : 'sentence'), optsField.init(() => ({ typewriter: true, analyze: false, ...opts })), keys, history(), drawSelection(), search({ top: true }),
         markdown({ base: markdownLanguage }), EditorView.lineWrapping,
         placeholder('Start writing…'),
         markdownLook, hanging, linkLook(titles), focusMode, analysis, typewriter, centreAfterClick,
@@ -267,6 +307,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
         } }),
         EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'sentences' }),
         EditorView.updateListener.of(u => { if (u.docChanged && !u.transactions.every(t => t.annotation(Transaction.remote))) onChange(u.state.doc.toString()); }),
+        EditorView.updateListener.of(u => { if (onCursor && (u.docChanged || u.selectionSet)) onCursor(blockKind(u.state.doc.lineAt(u.state.selection.main.head).text)); }),
       ],
     }),
   });
@@ -290,6 +331,9 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
     get mode() { return view.state.field(modeField); },
     get focusUnit() { return view.state.field(unitField); },
     setFocusUnit: u => { setUnit(u); view.focus(); },
+    get opts() { return view.state.field(optsField); },
+    setOpts: o => { view.dispatch({ effects: setOptsFx.of(o) }); if (o.typewriter) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'center' }) }); },
+    get blockKind() { return blockKind(view.state.doc.lineAt(view.state.selection.main.head).text); },
     find: () => { openSearchPanel(view); },
     jump: pos => { const p = Math.max(0, Math.min(view.state.doc.length, pos)); view.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: 'center' }) }); view.focus(); },
     format: kind => { FORMATS[kind] && FORMATS[kind](view); view.focus(); },

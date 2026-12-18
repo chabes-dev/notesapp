@@ -37,3 +37,13 @@ test('[[wikilinks]] render as links to documents', () => {
   assert.match(html, /<a class="wikilink" href="#" data-wiki="Other">that one<\/a>/);
   assert.match(html, /<code>\[\[code\]\]<\/code>/);
 });
+
+test('footnotes: numbered by first use, listed at the end, definitions removed from the text', () => {
+  const html = renderRead({ text: '# T\n\nOne[^b] and two[^a].\n\n[^a]: Second note.\n[^b]: First **note**.', updated: 0 });
+  assert.match(html, /One<sup class="fnref"><a href="#fn-b" id="fnref-b">1<\/a><\/sup> and two<sup class="fnref"><a href="#fn-a" id="fnref-a">2<\/a><\/sup>/);
+  assert.match(html, /<section class="footnotes"><ol><li id="fn-b">First <strong>note<\/strong>\. <a href="#fnref-b"[^>]*>↩<\/a><\/li><li id="fn-a">Second note\./);
+  assert.doesNotMatch(html, /\[\^a\]:/);
+});
+test('footnotes: a reference without a note stays as typed', () => {
+  assert.match(renderRead({ text: 'See [^x].', updated: 0 }), /See \[\^x\]\./);
+});
