@@ -98,10 +98,30 @@ const focusMode = ViewPlugin.fromClass(class {
 }, { decorations: v => v.decorations });
 
 // Typewriter: in Write, every edit or cursor move keeps the cursor line at the vertical centre.
+// Not while the mouse is choosing: scrolling under a held button makes CodeMirror re-read the line
+// under the pointer, which moves the cursor, which scrolls again (the text bounced up and down).
+// The line is centred once, after the button is released.
 const typewriter = EditorState.transactionExtender.of(tr => {
   if (tr.state.field(modeField) !== 'write' || !(tr.docChanged || tr.selection)) return null;
+  if (tr.isUserEvent('select.pointer')) return null;
   return { effects: EditorView.scrollIntoView(tr.newSelection.main.head, { y: 'center' }) };
 });
+const centreAfterClick = ViewPlugin.fromClass(class {
+  constructor(view) {
+    this.view = view; this.down = false;
+    this.onUp = () => {
+      if (!this.down) return; this.down = false;
+      setTimeout(() => {                              // after CodeMirror has finished its own mouse selection
+        const v = this.view;
+        if (v.inputState && v.inputState.mouseSelection) return;
+        if (v.state.field(modeField) !== 'write' || !v.state.selection.main.empty) return;
+        v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) });
+      }, 0);
+    };
+    view.dom.ownerDocument.addEventListener('mouseup', this.onUp);
+  }
+  destroy() { this.view.dom.ownerDocument.removeEventListener('mouseup', this.onUp); }
+}, { eventHandlers: { mousedown(e) { if (e.button === 0) this.down = true; } } });
 
 /* ---------- Edit: parts of speech + style check on what's visible ---------- */
 const MARGIN = 2000;
@@ -237,7 +257,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', tit
         modeField, unitField.init(() => focusUnit === 'paragraph' ? 'paragraph' : 'sentence'), keys, history(), drawSelection(), search({ top: true }),
         markdown({ base: markdownLanguage }), EditorView.lineWrapping,
         placeholder('Start writing…'),
-        markdownLook, hanging, linkLook(titles), focusMode, analysis, typewriter,
+        markdownLook, hanging, linkLook(titles), focusMode, analysis, typewriter, centreAfterClick,
         autocompletion({ override: [linkSource(titles)], icons: false, activateOnTyping: true }),
         EditorView.domEventHandlers({ mousedown(e, v) {      // ⌘-click a link to open it
           if (!(e.metaKey || e.ctrlKey)) return false;

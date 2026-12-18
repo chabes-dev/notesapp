@@ -665,6 +665,32 @@ check('hangingMarks', async ({ page }) => {
   assert(parseFloat(ti) < 0, 'heading marks not hanging: ' + ti);
 });
 
+check('clickingALineDoesNotBounce', async ({ page }) => {
+  await editor(page);
+  const text = Array.from({ length: 40 }, (_, i) => `Line number ${i + 1} has a few words.`).join('\n\n');
+  await page.keyboard.insertText(text); await page.keyboard.press(MOD + '+Home');
+  await page.waitForTimeout(500);
+  // pick a visible line well below the centre
+  const pick = await page.evaluate(() => { const ls = [...document.querySelectorAll('.cm-line')].filter(l => l.textContent.startsWith('Line')); const mid = innerHeight / 2; const l = ls.find(l => l.getBoundingClientRect().top > mid + 150 && l.getBoundingClientRect().bottom < innerHeight - 20); const r = l.getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2, text: l.textContent }; });
+  let scrolls = 0;
+  await page.exposeFunction('__scrolled', () => scrolls++);
+  await page.evaluate(() => document.querySelector('.cm-scroller').addEventListener('scroll', () => window.__scrolled()));
+  await page.mouse.move(pick.x, pick.y); await page.mouse.down(); await page.waitForTimeout(200);
+  const s0 = scrolls;
+  for (let i = 1; i <= 8; i++) { await page.mouse.move(pick.x + 12 + i * 3, pick.y + (i % 2)); await page.waitForTimeout(60); }   // a hand on a trackpad is never still
+  assert(scrolls === s0, `scrolled ${scrolls - s0} times while the button was down`);
+  const lineDuring = await page.evaluate(() => { const n = getSelection().focusNode; const el = n && (n.nodeType === 1 ? n : n.parentElement); const l = el && el.closest('.cm-line'); return l ? l.textContent : null; });
+  await page.mouse.up(); await page.waitForTimeout(700);
+  const lineAfter = await page.evaluate(() => { const n = getSelection().focusNode; const el = n && (n.nodeType === 1 ? n : n.parentElement); const l = el && el.closest('.cm-line'); return l ? l.textContent : null; });
+  assert(lineDuring.startsWith(pick.text.slice(0, 14)) && lineAfter.startsWith(pick.text.slice(0, 14)), `cursor wandered: clicked "${pick.text}", during "${lineDuring}", after "${lineAfter}"`);
+  // a plain click on another line: that line glides to the centre once, after release
+  const pick2 = await page.evaluate(() => { const ls = [...document.querySelectorAll('.cm-line')].filter(l => l.textContent.startsWith('Line')); const l = ls.find(l => l.getBoundingClientRect().top > innerHeight / 2 + 150 && l.getBoundingClientRect().bottom < innerHeight - 20); const r = l.getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; });
+  await page.mouse.click(pick2.x, pick2.y); await page.waitForTimeout(500);
+  const y = await page.evaluate(() => { const n = getSelection().focusNode; const el = n.nodeType === 1 ? n : n.parentElement; const r = el.closest('.cm-line').getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+  assert(Math.abs(y - (await page.evaluate(() => innerHeight / 2))) < 40, 'clicked line not centred after release: ' + y);
+  const before = scrolls; await page.waitForTimeout(600);
+  assert(scrolls === before, 'still scrolling after release');
+});
 /* ---------- right-click menus ---------- */
 const menuItems = page => page.evaluate(() => { const m = document.querySelector('#ctxmenu'); return m && !m.hidden ? [...m.querySelectorAll('button')].map(b => b.querySelector('span').textContent) : null; });
 const pickItem = (page, label) => page.click(`#ctxmenu button:has-text("${label}")`);
