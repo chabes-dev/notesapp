@@ -7,7 +7,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search';
-import { autocompletion } from '@codemirror/autocomplete';
+import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { blockName } from './read.js';
 import { sentenceAt } from './text.js';
 import { detectLang, tagWords, styleIssues } from './analyze.js';
@@ -22,7 +22,7 @@ const modeField = StateField.define({
 // What the ≡ menu switches: typewriter scrolling, and syntax/style colours while writing.
 const setOptsFx = StateEffect.define();
 const optsField = StateField.define({
-  create: () => ({ typewriter: true, analyze: false }),
+  create: () => ({ analyze: false }),
   update: (v, tr) => { for (const e of tr.effects) if (e.is(setOptsFx)) v = { ...v, ...e.value }; return v; },
 });
 const setUnitFx = StateEffect.define();
@@ -63,10 +63,18 @@ function mdDecos(view) {
         if (MARKS.has(n.name)) out.push(markDeco.range(n.from, n.to));
         else if (STYLE[n.name]) out.push(Decoration.mark({ class: STYLE[n.name] }).range(n.from, n.to));
         else if (/^ATXHeading/.test(n.name)) out.push(headLine.range(view.state.doc.lineAt(n.from).from));
+        if (n.name === 'CodeBlock' || n.name === 'FencedCode') {          // iA: code sits on a grey panel
+          const doc = view.state.doc, a = doc.lineAt(n.from).number, b = doc.lineAt(n.to).number;
+          // Indented code: the panel starts where the indent ends, as in iA.
+          let indent = 0;
+          if (n.name === 'CodeBlock') { indent = Infinity; for (let i = a; i <= b; i++) { const t = doc.line(i).text; if (t.trim()) indent = Math.min(indent, t.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length); } if (!isFinite(indent)) indent = 0; }
+          const attributes = indent ? { style: `--code-in: ${Math.max(0, indent - 0.8)}ch` } : undefined;
+          for (let i = a; i <= b; i++) out.push(Decoration.line({ class: 'cm-codeblock' + (indent ? ' cm-codeblock-in' : '') + (i === a ? ' cm-codeblock-first' : '') + (i === b ? ' cm-codeblock-last' : ''), attributes }).range(doc.line(i).from));
+        }
       },
     });
   }
-  return Decoration.set(out.filter(r => r.from < r.to || r.value.spec.class === 'cm-md-heading'), true);
+  return Decoration.set(out.filter(r => r.from < r.to || /cm-md-heading|cm-codeblock/.test(r.value.spec.class)), true);
 }
 const markdownLook = ViewPlugin.fromClass(class {
   constructor(v) { this.decorations = mdDecos(v); }
@@ -76,7 +84,8 @@ const markdownLook = ViewPlugin.fromClass(class {
 /* ---------- Write: focus on the current sentence ---------- */
 const fade = Decoration.mark({ class: 'cm-unfocused' });
 function focusDecos(view) {
-  if (view.state.field(modeField) !== 'write' || view.state.field(unitField) === 'off') return Decoration.none;
+  const unit = view.state.field(unitField);
+  if (view.state.field(modeField) !== 'write' || (unit !== 'sentence' && unit !== 'paragraph')) return Decoration.none;   // typewriter: nothing fades
   const { state } = view, head = state.selection.main.head;
   const [a, b] = state.field(unitField) === 'paragraph' ? paragraphAt(state.doc, head) : sentenceRange(state.doc, head);
   const out = [];
@@ -108,7 +117,7 @@ const focusMode = ViewPlugin.fromClass(class {
 // under the pointer, which moves the cursor, which scrolls again (the text bounced up and down).
 // The line is centred once, after the button is released.
 const typewriter = EditorState.transactionExtender.of(tr => {
-  if (tr.state.field(modeField) !== 'write' || !tr.state.field(optsField).typewriter || !(tr.docChanged || tr.selection)) return null;
+  if (tr.state.field(modeField) !== 'write' || tr.state.field(unitField) === 'off' || !(tr.docChanged || tr.selection)) return null;
   if (tr.isUserEvent('select.pointer')) return null;
   return { effects: EditorView.scrollIntoView(tr.newSelection.main.head, { y: 'center' }) };
 });
@@ -120,7 +129,7 @@ const centreAfterClick = ViewPlugin.fromClass(class {
       setTimeout(() => {                              // after CodeMirror has finished its own mouse selection
         const v = this.view;
         if (v.inputState && v.inputState.mouseSelection) return;
-        if (v.state.field(modeField) !== 'write' || !v.state.field(optsField).typewriter || !v.state.selection.main.empty) return;
+        if (v.state.field(modeField) !== 'write' || v.state.field(unitField) === 'off' || !v.state.selection.main.empty) return;
         v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) });
       }, 0);
     };
@@ -171,6 +180,33 @@ function wrap(view, before, after, cursorInAfter = 0) {
   }), { userEvent: 'input' });
   return true;
 }
+
+/* ---------- iA's small touches: brackets close themselves (closeBrackets), -- becomes —, ... becomes …,
+   and a link pasted onto selected text becomes [text](link). ---------- */
+const smartTyping = EditorView.inputHandler.of((view, from, to, text) => {
+  if ((text !== '-' && text !== '.') || from !== to) return false;
+  const { state } = view, line = state.doc.lineAt(from), before = line.text.slice(0, from - line.from);
+  if (/^\s*([-|>]|$)/.test(before) && /^[\s\-|:>]*$/.test(before)) return false;   // rules (---), lists, tables stay Markdown
+  if (line.text.trimStart().startsWith('|')) return false;
+  if (/Code/.test(syntaxTree(state).resolveInner(from, -1).name)) return false;
+  if (text === '-' && /[^\s-]\s?-$/.test(before)) {                                // word-- or word -- → —
+    view.dispatch({ changes: { from: from - 1, to, insert: '—' }, selection: { anchor: from }, userEvent: 'input.type' }); return true;
+  }
+  if (text === '.' && /[^.]\.\.$/.test(before)) {
+    view.dispatch({ changes: { from: from - 2, to, insert: '…' }, selection: { anchor: from - 1 }, userEvent: 'input.type' }); return true;
+  }
+  return false;
+});
+const smartPaste = EditorView.domEventHandlers({
+  paste(e, view) {
+    const url = (e.clipboardData && e.clipboardData.getData('text/plain') || '').trim(), r = view.state.selection.main;
+    if (r.empty || !/^(https?:\/\/|mailto:)\S+$/i.test(url)) return false;
+    const text = view.state.sliceDoc(r.from, r.to); if (text.includes('\n')) return false;
+    e.preventDefault();
+    view.dispatch({ changes: { from: r.from, to: r.to, insert: `[${text}](${url})` }, selection: { anchor: r.from + text.length + url.length + 4 }, userEvent: 'input.paste' });
+    return true;
+  },
+});
 
 /* ---------- links between documents: [[wikilinks]] and /content blocks ---------- */
 const WIKI = /\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g;
@@ -286,7 +322,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', opt
     { key: 'Mod-b', run: v => wrap(v, '**', '**') },
     { key: 'Mod-i', run: v => wrap(v, '_', '_') },
     { key: 'Mod-k', run: v => wrap(v, '[', ']()', 2) },
-    indentWithTab,
+    indentWithTab, ...closeBracketsKeymap,
     ...searchKeymap, ...historyKeymap, ...defaultKeymap,
   ]);
   view = new EditorView({
@@ -294,9 +330,11 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', opt
     state: EditorState.create({
       doc: text,
       extensions: [
-        modeField, unitField.init(() => focusUnit === 'paragraph' || focusUnit === 'off' ? focusUnit : 'sentence'), optsField.init(() => ({ typewriter: true, analyze: false, ...opts })), keys, history(), drawSelection(), search({ top: true }),
+        modeField, unitField.init(() => ['paragraph', 'typewriter', 'off'].includes(focusUnit) ? focusUnit : 'sentence'), optsField.init(() => ({ analyze: false, ...opts })), keys, history(), drawSelection(), search({ top: true }),
         markdown({ base: markdownLanguage }), EditorView.lineWrapping,
         placeholder('Start writing…'),
+        closeBrackets(), EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '"', '`'] } }]),
+        smartTyping, smartPaste,
         markdownLook, hanging, linkLook(titles), focusMode, analysis, typewriter, centreAfterClick,
         autocompletion({ override: [linkSource(titles)], icons: false, activateOnTyping: true }),
         EditorView.domEventHandlers({ mousedown(e, v) {      // ⌘-click a link to open it
@@ -332,7 +370,7 @@ export function createEditor({ parent, text, cursor, focusUnit = 'sentence', opt
     get focusUnit() { return view.state.field(unitField); },
     setFocusUnit: u => { setUnit(u); view.focus(); },
     get opts() { return view.state.field(optsField); },
-    setOpts: o => { view.dispatch({ effects: setOptsFx.of(o) }); if (o.typewriter) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'center' }) }); },
+    setOpts: o => { view.dispatch({ effects: setOptsFx.of(o) }); },
     get blockKind() { return blockKind(view.state.doc.lineAt(view.state.selection.main.head).text); },
     find: () => { openSearchPanel(view); },
     jump: pos => { const p = Math.max(0, Math.min(view.state.doc.length, pos)); view.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: 'center' }) }); view.focus(); },

@@ -757,15 +757,55 @@ check('focusAndTypewriterSwitches', async ({ page }) => {
   assert(!(await page.$('.cm-unfocused')), 'focus button did not turn it off');
   await page.keyboard.press(MOD + '+d'); await settle(page);
   assert(await page.$('.cm-unfocused'), '⌘D did not bring focus back');
+  // Typewriter (iA): the line stays in the middle and nothing fades
   await page.mouse.move(600, 8); await page.mouse.move(640, 14); await settle(page);
   await page.click('#topbar [data-a="menu"]'); await page.click('[data-m="typewriter"]'); await settle(page);
-  assert(JSON.parse(await page.evaluate(() => localStorage.getItem('view'))).typewriter === false, 'typewriter not off');
+  assert(await page.evaluate(() => localStorage.getItem('focusUnit')) === 'typewriter', 'typewriter not chosen');
+  const marks = await page.evaluate(() => [...document.querySelectorAll('[data-m="sentence"].on, [data-m="paragraph"].on, [data-m="typewriter"].on')].map(b => b.dataset.m));
+  assert(JSON.stringify(marks) === '["typewriter"]', 'not exclusive: ' + marks);
   await page.keyboard.press('Escape');
   await page.keyboard.press(MOD + '+End'); for (let i = 0; i < 30; i++) await page.keyboard.press('Enter');
-  await page.keyboard.type('Bottom line'); await settle(page);
-  const y = await page.evaluate(() => { const n = getSelection().focusNode; const el = n.nodeType === 1 ? n : n.parentElement; return el.closest('.cm-line').getBoundingClientRect().top; });
-  assert(Math.abs(y - (await page.evaluate(() => innerHeight / 2))) > 60, 'still centring with typewriter off: ' + y);
+  await page.keyboard.type('Bottom line. Another one.'); await settle(page);
+  assert(!(await page.$('.cm-unfocused')), 'typewriter mode still fades');
+  const mid = await page.evaluate(() => innerHeight / 2);
+  const lineY = () => page.evaluate(() => { const n = getSelection().focusNode; const el = n.nodeType === 1 ? n : n.parentElement; const r = el.closest('.cm-line').getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+  assert(Math.abs(await lineY() - mid) < 40, 'typewriter not centring: ' + await lineY());
+  await page.reload(); await page.waitForFunction(() => window.__ready === true); await settle(page);
+  assert(!(await page.$('.cm-unfocused')), 'typewriter not remembered');
 });
+check('bracketsCloseThemselves', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Say (hi');
+  assert(await editorText(page) === 'Say (hi)', 'paren: ' + await editorText(page));
+  await page.keyboard.type(') and "x'); assert(await editorText(page) === 'Say (hi) and "x"', 'type-over / quote: ' + await editorText(page));
+  await page.keyboard.press('End'); await page.keyboard.type(' ['); await page.keyboard.press('Backspace');
+  assert(await editorText(page) === 'Say (hi) and "x" ', 'backspace pair: ' + JSON.stringify(await editorText(page)));
+  await page.keyboard.type('word'); await page.keyboard.press('Shift+ArrowLeft'); await page.keyboard.press('Shift+ArrowLeft'); await page.keyboard.press('Shift+ArrowLeft'); await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.type('('); assert((await editorText(page)).endsWith('(word)'), 'wrap selection: ' + await editorText(page));
+  await page.keyboard.press('End'); await page.keyboard.type(" it's");
+  assert((await editorText(page)).endsWith(" it's"), 'apostrophe got paired: ' + await editorText(page));
+});
+check('smartDashesAndEllipsis', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Wait-- what... ok\n\n---\n\n- item\n\n| a | b |\n| --- | --- |');
+  const t = await editorText(page);
+  assert(t.startsWith('Wait— what… ok'), 'dash/ellipsis: ' + t);
+  assert(t.includes('\n---\n') && t.includes('- item') && t.includes('| --- | --- |'), 'Markdown broken: ' + JSON.stringify(t));
+});
+check('pasteLinkOnSelection', async ({ page }) => {
+  await editor(page); await page.keyboard.type('Read this');
+  await page.keyboard.press('Shift+ArrowLeft'); await page.keyboard.press('Shift+ArrowLeft'); await page.keyboard.press('Shift+ArrowLeft'); await page.keyboard.press('Shift+ArrowLeft');
+  await page.evaluate(() => { const dt = new DataTransfer(); dt.setData('text/plain', 'https://ia.net'); document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); });
+  await settle(page);
+  assert(await editorText(page) === 'Read [this](https://ia.net)', 'paste: ' + await editorText(page));
+});
+check('codeSitsOnAPanel', async ({ page }) => {
+  await editor(page); await page.keyboard.insertText('# Title\n\nText\n\n    code line\n    second\n\nAfter');
+  await settle(page);
+  const bg = await page.evaluate(() => [...document.querySelectorAll('.cm-line.cm-codeblock')].map(l => { const c = getComputedStyle(l); return c.backgroundImage !== 'none' ? c.backgroundImage : c.backgroundColor; }));
+  assert(bg.length === 2 && bg.every(b => b !== 'rgba(0, 0, 0, 0)' && (b.includes('235') || b.includes('gradient'))), 'no code panel: ' + bg);
+  await page.keyboard.press(MOD + '+Home'); await settle(page);
+  const hm = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-md-heading .cm-md-mark')).color);
+  assert(hm === 'rgb(26, 26, 26)', 'heading mark not dark: ' + hm);
+}, { viewport: { width: 1280, height: 800 } });
 /* ---------- right-click menus ---------- */
 const menuItems = page => page.evaluate(() => { const m = document.querySelector('#ctxmenu'); return m && !m.hidden ? [...m.querySelectorAll('button')].map(b => b.querySelector('span').textContent) : null; });
 const pickItem = (page, label) => page.click(`#ctxmenu button:has-text("${label}")`);

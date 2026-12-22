@@ -61,7 +61,14 @@ export function expandBlocks(text, lookup, seen = new Set(), depth = 0) {
   }).join('\n');
 }
 
+// Read shows smart punctuation (as iA's Preview does): curly quotes, — for --, … for ...; the text itself is untouched.
+export const smarten = t => t
+  .replace(/---?/g, m => (m.length === 3 ? '—' : '—')).replace(/\.\.\./g, '…')
+  .replace(/(^|[\s(\[{\u2014–-])"/g, '$1“').replace(/"/g, '”')
+  .replace(/(^|[\s(\[{\u2014–-])'/g, '$1‘').replace(/'/g, '’');
+
 const md = new Marked({
+  walkTokens(t) { if (t.type === 'text' && !t.tokens && typeof t.text === 'string') t.text = smarten(t.text); },
   extensions: [wikilink, footnoteRef],
   gfm: true,
   breaks: false,

@@ -47,3 +47,8 @@ test('footnotes: numbered by first use, listed at the end, definitions removed f
 test('footnotes: a reference without a note stays as typed', () => {
   assert.match(renderRead({ text: 'See [^x].', updated: 0 }), /See \[\^x\]\./);
 });
+
+test('Read uses smart punctuation outside code', () => {
+  const html = renderRead({ text: `She said "it's fine" -- then left... \`"raw"\``, updated: 0 });
+  assert.match(html, /She said “it’s fine” — then left… <code>&quot;raw&quot;<\/code>/);
+});

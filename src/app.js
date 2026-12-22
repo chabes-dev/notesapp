@@ -112,9 +112,9 @@ function renderStatus() {
 /* ---------- view settings (the ≡ menu and the counter), remembered on this device ---------- */
 const SYN = [['adj', 'Adjectives'], ['noun', 'Nouns'], ['adv', 'Adverbs'], ['verb', 'Verbs'], ['conj', 'Conjunctions']];
 const STY = [['filler', 'Fillers'], ['cliche', 'Clichés'], ['redundancy', 'Redundancies']];
-const V = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem('view') || '{}'); } catch {} return { typewriter: true, syn: [], sty: [], stat: 'words', lastFocus: 'sentence', ...v }; })();
+const V = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem('view') || '{}'); } catch {} return { syn: [], sty: [], stat: 'words', lastFocus: 'sentence', ...v }; })();
 const saveView = () => { try { localStorage.setItem('view', JSON.stringify(V)); } catch {} };
-const editorOpts = () => ({ typewriter: V.typewriter, analyze: V.syn.length + V.sty.length > 0 });
+const editorOpts = () => ({ analyze: V.syn.length + V.sty.length > 0 });
 function applyView() {
   const b = document.body.classList;
   for (const [k] of SYN) b.toggle('syn-' + k, V.syn.includes(k));
@@ -135,7 +135,7 @@ const STATS = [
 const statLabel = (k, st) => { const [x, one, many] = STATS.find(s => s[0] === k)[1](st); return `${typeof x === 'number' ? x.toLocaleString() : x} ${x === 1 ? one : many}`; };
 function updateCounter() {
   clearTimeout(S.countTimer);
-  S.countTimer = setTimeout(() => { const el = $('#fbar .fb-count'); if (el && S.editor) el.textContent = statLabel(V.stat, stats(S.editor.getText())); }, 120);
+  S.countTimer = setTimeout(() => { const el = $('#fbar .fb-count'); if (el && S.editor) el.textContent = statLabel(V.stat, stats(S.editor.getText())); if (bar.classList.contains('show')) renderBar(); }, 120);
 }
 function statsMenu(x, y) {
   const st = stats(S.editor.getText());
@@ -405,7 +405,7 @@ const KEYS = [
   ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⇧⌘M'], ['New folder', '⌥⌘N'], ['Rename · archive a folder (in Library)', 'Return · ⌘⌫'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
-  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph (≡ menu: off, typewriter, colours)', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['Rename · format · move, by mouse', 'Right-click'], ['These keys', '⌘/'], ['Back', 'Esc'],
+  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph (≡ menu: typewriter, off, colours)', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['Rename · format · move, by mouse', 'Right-click'], ['These keys', '⌘/'], ['Back', 'Esc'],
 ];
 function toggleKeys() {
   const k = $('#keys');
@@ -449,7 +449,7 @@ async function openDoc(d, mode = 'write') {
     focusUnit: (() => { try { return localStorage.getItem('focusUnit'); } catch { return null; } })(),
     opts: editorOpts(),
     onCursor: markBlock,
-    onFocusUnitChange: u => { try { localStorage.setItem('focusUnit', u); } catch {} if (u !== 'off') { V.lastFocus = u; saveView(); } toast(u === 'paragraph' ? 'Focus: paragraph' : u === 'off' ? 'Focus: off' : 'Focus: sentence'); },
+    onFocusUnitChange: u => { try { localStorage.setItem('focusUnit', u); } catch {} if (u !== 'off') { V.lastFocus = u; saveView(); } toast({ paragraph: 'Focus: paragraph', typewriter: 'Typewriter: nothing fades', off: 'Focus off' }[u] || 'Focus: sentence'); },
   });
   if (mode !== 'write') S.editor.setMode(mode);
   markBlock(S.editor.blockKind); updateCounter();
@@ -576,7 +576,7 @@ function textMenu(x, y) {
     { label: 'Read', key: '⌘R', run: toggleRead },
     ...(WIDE.matches ? [{ label: document.body.classList.contains('split') ? 'Hide preview' : 'Preview beside', key: '⇧⌘P', run: toggleSplit }] : []),
     null,
-    { label: 'Right-click again for spelling', disabled: true },
+    { label: 'Right-click again for Chrome’s menu', disabled: true },
   ], { onClose: () => ed.focus() });
 }
 
@@ -621,7 +621,7 @@ const MENU = () => {
   const m = S.editor ? S.editor.mode : 'write', u = S.editor ? S.editor.focusUnit : 'sentence', read = document.body.classList.contains('moment-read');
   return [
     { m: 'focus', label: 'Focus mode', head: true, on: u !== 'off', key: '' },
-    { m: 'sentence', label: 'Sentence', on: u === 'sentence', key: '⌘D' }, { m: 'paragraph', label: 'Paragraph', on: u === 'paragraph', key: '⌘D' }, { m: 'typewriter', label: 'Typewriter', on: V.typewriter },
+    { m: 'sentence', label: 'Sentence', on: u === 'sentence', key: '⌘D' }, { m: 'paragraph', label: 'Paragraph', on: u === 'paragraph', key: '⌘D' }, { m: 'typewriter', label: 'Typewriter', on: u === 'typewriter' },
     null,
     { m: 'syn', label: 'Show syntax', head: true, on: V.syn.length > 0 },
     ...SYN.map(([k, label]) => ({ m: 'syn:' + k, label, on: V.syn.includes(k), cls: 'c-' + k })),
@@ -650,7 +650,7 @@ function toggleFocus() {
 function menuSwitch(a) {
   if (a === 'focus') toggleFocus();
   else if (a === 'sentence' || a === 'paragraph') { if (S.editor) S.editor.setFocusUnit(a); }
-  else if (a === 'typewriter') { V.typewriter = !V.typewriter; applyView(); toast(V.typewriter ? 'Typewriter on' : 'Typewriter off'); }
+  else if (a === 'typewriter') { if (S.editor) S.editor.setFocusUnit('typewriter'); }
   else if (a === 'syn') { V.syn = V.syn.length ? [] : SYN.map(x => x[0]); applyView(); }
   else if (a === 'sty') { V.sty = V.sty.length ? [] : STY.map(x => x[0]); applyView(); }
   else if (a.startsWith('syn:')) { V.syn = flip(V.syn, a.slice(4)); applyView(); }
@@ -685,6 +685,7 @@ bar.addEventListener('click', e => {
   const a = b.dataset.a;
   if (a === 'menu') toggleMenu();
   else if (a === 'focus') { toggleFocus(); }
+  else if (a === 'find') menuAction('find');
   else if (a === 'side') toggleSide();
   else if (a === 'back' || a === 'fwd') history(a === 'back' ? -1 : 1);
   else if (a === 'preview') toggleSplit();
