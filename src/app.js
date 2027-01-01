@@ -405,7 +405,7 @@ const KEYS = [
   ['Write ⇄ Edit', '⌘E'], ['Read', '⌘R'], ['Library (again: back)', '⌘0'], ['New document (same folder)', '⌘N'], ['Move to folder', '⇧⌘M'], ['New folder', '⌥⌘N'], ['Rename · archive a folder (in Library)', 'Return · ⌘⌫'],
   ['Find', '⌘F'], ['Full screen', '⌃⌘F'], ['Close document', '⌘W'], ['Preview beside the text', '⇧⌘P'], ['Print (in Read)', '⌘P'],
   ['Trash (in Library)', '⌘⌫'], ['Undo trash', '⌘Z'], ['Move · open (in Library)', '↑ ↓ Return'],
-  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph (≡ menu: typewriter, off, colours)', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['Rename · format · move, by mouse', 'Right-click'], ['These keys', '⌘/'], ['Back', 'Esc'],
+  ['Bold · italic · link', '⌘B ⌘I ⌘K'], ['Link to a document · embed one', '[[Title]] · /Title'], ['Open the link under the cursor', '⌘↩'], ['Back · forward', '⌘[ ⌘]'], ['Focus sentence ⇄ paragraph (≡ menu: typewriter, off, colours)', '⌘D'], ['Only nouns · verbs · adj · adv · conj (Edit)', '⌘1–⌘5'], ['Export all as Markdown', '⇧⌘E'], ['Rename · format · move, by mouse', 'Right-click'], ['Command palette: any action or document by name', '⌘J'], ['These keys', '⌘/'], ['Back', 'Esc'],
 ];
 function toggleKeys() {
   const k = $('#keys');
@@ -482,6 +482,90 @@ function setupUpdates() {
   });
 }
 
+/* ---------- ⌘J command palette (as in iA 8): every action and every document, by name ---------- */
+const fold = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function commands() {
+  const ed = S.editor, b = document.body.classList, inRead = b.contains('moment-read'), u = ed ? ed.focusUnit : null;
+  const inText = fn => async () => { if (!S.editor) return; if (b.contains('moment-read')) leaveRead(); if (b.contains('moment-library')) setMoment(S.editor.mode); S.editor.focus(); fn(); };
+  const fmt = k => inText(() => S.editor.format(k));
+  const list = [
+    ['New document', '⌘N', newDocNow], ['New folder', '⌥⌘N', newFolder], ['Library', '⌘0', toggleLib],
+    ed && ['Write', '⌘E', inText(() => S.editor.setMode('write')), !inRead && ed.mode === 'write'],
+    ed && ['Edit · everything at once', '⌘E', inText(() => S.editor.setMode('edit')), !inRead && ed.mode === 'edit'],
+    ed && ['Read', '⌘R', toggleRead, inRead],
+    ed && ['Preview beside the text', '⇧⌘P', toggleSplit, b.contains('split')],
+    ed && ['Move to folder…', '⇧⌘M', () => openMove()],
+    ed && ['Close document', '⌘W', async () => { await closeDoc(); showLib(); }],
+    ed && ['Move document to trash', '', () => trashDoc(S.doc.id).then(() => showLib())],
+    ['Find', '⌘F', () => menuAction('find')], ['Full screen', '⌃⌘F', toggleFullscreen],
+    ['Back', '⌘[', () => history(-1)], ['Forward', '⌘]', () => history(1)],
+    ed && inRead && ['Print', '⌘P', () => window.print()],
+    ['Export all as Markdown', '⇧⌘E', exportAll], ['Keys', '⌘/', toggleKeys],
+    ed && ['Focus: sentence', '⌘D', inText(() => S.editor.setFocusUnit('sentence')), u === 'sentence'],
+    ed && ['Focus: paragraph', '⌘D', inText(() => S.editor.setFocusUnit('paragraph')), u === 'paragraph'],
+    ed && ['Focus: typewriter (nothing fades)', '', inText(() => S.editor.setFocusUnit('typewriter')), u === 'typewriter'],
+    ed && ['Focus off', '', inText(() => S.editor.setFocusUnit('off')), u === 'off'],
+    ['Show syntax: all', '', () => { V.syn = SYN.map(x => x[0]); applyView(); }, V.syn.length === SYN.length],
+    ['Show syntax: none', '', () => { V.syn = []; applyView(); }, !V.syn.length],
+    ...SYN.map(([k, label]) => ['Show syntax: ' + label.toLowerCase(), '', () => { V.syn = flip(V.syn, k); applyView(); }, V.syn.includes(k)]),
+    ['Style check: all', '', () => { V.sty = STY.map(x => x[0]); applyView(); }, V.sty.length === STY.length],
+    ['Style check: none', '', () => { V.sty = []; applyView(); }, !V.sty.length],
+    ...STY.map(([k, label]) => ['Style check: ' + label.toLowerCase(), '', () => { V.sty = flip(V.sty, k); applyView(); }, V.sty.includes(k)]),
+    ...(ed ? [
+      ['Body text', '', fmt('body')], ...[1, 2, 3, 4, 5, 6].map(n => ['Heading ' + n, '#'.repeat(n), fmt('h' + n)]),
+      ['List', '-', fmt('list')], ['Numbered list', '1.', fmt('olist')], ['Task list', '- [ ]', fmt('task')], ['Blockquote', '>', fmt('quote')],
+      ['Bold', '⌘B', fmt('bold')], ['Italic', '⌘I', fmt('italic')], ['Strikethrough', '~~', fmt('strike')], ['Link', '⌘K', fmt('link')],
+      ['Wikilink', '[[ ]]', fmt('wikilink')], ['Footnote', '[^1]', fmt('footnote')], ['Table', '', fmt('table')], ['Table of contents', '{{TOC}}', fmt('toc')],
+      ...STATS.map(([k]) => ['Counter shows ' + statLabel(k, { chars: 0, charsNoSpace: 0, words: 2, sentences: 2, seconds: 0, tasks: { done: 0, total: 0 } }).replace(/^[\d:]+( of \d+)? /, ''), '', () => { V.stat = k; saveView(); updateCounter(); }, V.stat === k]),
+    ] : []),
+  ];
+  return list.filter(Boolean).map(([label, key, run, on]) => ({ label, key, run, on: !!on }));
+}
+let palSel = 0, palItems = [], palReturn = null;
+function paletteResults(q) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const score = label => {
+    const l = fold(label);
+    if (!words.every(w => l.includes(w))) return -1;
+    const w0 = words[0] || '';
+    return l.startsWith(w0) ? 3 : new RegExp('(^|[\\s:·(])' + w0.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(l) ? 2 : 1;
+  };
+  const cmds = commands().map(c => ({ ...c, s: score(c.label) })).filter(c => c.s >= 0);
+  if (!words.length) return cmds;
+  const docs = allDocs().filter(d => !d.deleted && !isBlank(d) && (!S.doc || d.id !== S.doc.id))
+    .map(d => ({ label: titleOf(d.text), key: d.folder || '', doc: true, run: () => openById(d.id), s: score(titleOf(d.text) + ' ' + (d.folder || '')) }))
+    .filter(d => d.s >= 0).sort((a, b) => b.s - a.s).slice(0, 8);
+  cmds.sort((a, b) => b.s - a.s);
+  // A document whose title starts with what you typed comes first; otherwise commands lead.
+  return [...docs.filter(d => d.s === 3), ...cmds, ...docs.filter(d => d.s < 3)];
+}
+function renderPalette() {
+  palItems = paletteResults($('#palette input').value);
+  palSel = Math.max(0, Math.min(palSel, palItems.length - 1));
+  const escH = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  $('#palette .opts').innerHTML = palItems.length ? palItems.map((it, i) => `<div class="opt${i === palSel ? ' sel' : ''}${it.on ? ' on' : ''}${it.doc ? ' doc' : ''}" data-i="${i}"><span>${it.doc ? '↗ ' : ''}${escH(it.label)}</span><kbd>${escH(it.key || '')}</kbd></div>`).join('') : '<div class="none">Nothing matches.</div>';
+  const s = $('#palette .opt.sel'); if (s) s.scrollIntoView({ block: 'nearest' });
+}
+function openPalette() {
+  const p = $('#palette'); if (!p.hidden) return closePalette();
+  palReturn = document.activeElement;
+  p.hidden = false; palSel = 0;
+  const input = $('#palette input'); input.value = ''; renderPalette(); input.focus();
+}
+function closePalette(refocus = true) {
+  $('#palette').hidden = true;
+  if (refocus) { if (palReturn && palReturn.isConnected && palReturn !== document.body) palReturn.focus(); else if (S.editor) S.editor.focus(); }
+}
+function runPalette(i) { const it = palItems[i]; if (!it) return; closePalette(); it.run(); }
+$('#palette input').addEventListener('input', () => { palSel = 0; renderPalette(); });
+$('#palette input').addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); palSel = Math.max(0, Math.min(palItems.length - 1, palSel + (e.key === 'ArrowDown' ? 1 : -1))); renderPalette(); }
+  else if (e.key === 'Enter') { e.preventDefault(); runPalette(palSel); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePalette(); }
+});
+$('#palette .opts').addEventListener('pointerdown', e => { const o = e.target.closest('.opt'); if (o) { e.preventDefault(); runPalette(+o.dataset.i); } });
+$('#palette').addEventListener('pointerdown', e => { if (e.target.id === 'palette') closePalette(); });
+
 // App-level keys, in the capture phase so they win over the editor.
 window.addEventListener('keydown', e => {
   lastKey = Date.now();
@@ -490,6 +574,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#keys').hidden) { e.preventDefault(); e.stopPropagation(); closeKeys(); return; }
   if (e.key === 'Escape' && document.body.classList.contains('moment-read')) { e.preventDefault(); leaveRead(); return; }
   if (!$('#move').hidden) return;
+  if (!$('#palette').hidden) { if (mod && e.code === 'KeyJ') { e.preventDefault(); e.stopPropagation(); closePalette(); } return; }
   if (mod && e.altKey && e.code === 'KeyN') { e.preventDefault(); e.stopPropagation(); newFolder(); return; }
   if (!mod || e.altKey) return;
   const go = fn => { e.preventDefault(); e.stopPropagation(); fn(); };
@@ -497,6 +582,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyF' && e.ctrlKey && e.metaKey) go(toggleFullscreen);
   else if (e.code === 'KeyE' && e.shiftKey) go(exportAll);
   else if (e.code === 'Slash') go(toggleKeys);
+  else if (e.code === 'KeyJ' && !e.shiftKey) go(openPalette);
   else if (e.code === 'Digit0' && !e.shiftKey) go(toggleLib);
   else if (e.code === 'KeyM' && e.shiftKey) go(openMove);          // ⌘M is macOS's minimise
   else if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.shiftKey && !document.body.classList.contains('moment-read')) go(() => history(e.code === 'BracketLeft' ? -1 : 1));
@@ -631,7 +717,7 @@ const MENU = () => {
     null,
     { m: 'write', label: 'Write', key: '⌘E', on: !read && m === 'write' }, { m: 'edit', label: 'Edit · everything at once', key: '⌘E', on: !read && m === 'edit' }, { m: 'read', label: 'Read', key: '⌘R', on: read },
     null,
-    { m: 'find', label: 'Find', key: '⌘F' }, { m: 'newfolder', label: 'New folder', key: '⌥⌘N' }, { m: 'export', label: 'Export all as Markdown', key: '⇧⌘E' }, { m: 'keys', label: 'Keys', key: '⌘/' },
+    { m: 'find', label: 'Find', key: '⌘F' }, { m: 'newfolder', label: 'New folder', key: '⌥⌘N' }, { m: 'export', label: 'Export all as Markdown', key: '⇧⌘E' }, { m: 'palette', label: 'Command palette', key: '⌘J' }, { m: 'keys', label: 'Keys', key: '⌘/' },
   ];
 };
 function toggleMenu() {
@@ -670,6 +756,7 @@ async function menuAction(a) {
   else if (a === 'newfolder') newFolder();
   else if (a === 'export') exportAll();
   else if (a === 'keys') toggleKeys();
+  else if (a === 'palette') openPalette();
 }
 let moved = 0, lastXY = null;
 document.addEventListener('mousemove', e => {

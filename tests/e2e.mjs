@@ -806,6 +806,32 @@ check('codeSitsOnAPanel', async ({ page }) => {
   const hm = await page.evaluate(() => getComputedStyle(document.querySelector('.cm-md-heading .cm-md-mark')).color);
   assert(hm === 'rgb(26, 26, 26)', 'heading mark not dark: ' + hm);
 }, { viewport: { width: 1280, height: 800 } });
+check('commandPalette', async ({ page }) => {
+  await editor(page); await page.keyboard.type('# Alpha plan\n\nSome text.'); await page.waitForTimeout(500);
+  await makeDoc(page, '# Beta notes\n\nMore.');
+  await page.keyboard.press(MOD + '+j'); await settle(page);
+  assert(await page.isVisible('#palette'), 'palette did not open');
+  const opts = () => page.evaluate(() => [...document.querySelectorAll('#palette .opt span')].map(s => s.textContent));
+  assert((await opts()).length > 20, 'few commands: ' + (await opts()).length);
+  await page.keyboard.type('head 2'); await settle(page);
+  assert((await opts())[0] === 'Heading 2', 'first: ' + (await opts())[0]);
+  await page.keyboard.press('Enter'); await settle(page);
+  assert(!(await page.isVisible('#palette')), 'palette stayed open');
+  assert((await editorText(page)).includes('## More.') || (await editorText(page)).startsWith('## '), 'heading not applied: ' + await editorText(page));
+  await page.keyboard.type('!'); assert((await editorText(page)).includes('!'), 'focus not back in the text');
+  // jump to another document by name
+  await page.keyboard.press(MOD + '+j'); await page.keyboard.type('alpha'); await settle(page);
+  assert((await opts())[0] === '↗ Alpha plan', 'doc first: ' + (await opts())[0]);
+  await page.keyboard.press('Enter'); await settle(page);
+  assert((await editorText(page)).startsWith('# Alpha plan'), 'did not open the doc');
+  // a switch, then Esc
+  await page.keyboard.press(MOD + '+j'); await page.keyboard.type('typewriter'); await page.keyboard.press('Enter'); await settle(page);
+  assert(await page.evaluate(() => localStorage.getItem('focusUnit')) === 'typewriter', 'typewriter via palette');
+  await page.keyboard.press(MOD + '+j'); await page.keyboard.press('Escape'); await settle(page);
+  assert(!(await page.isVisible('#palette')) && await page.evaluate(() => !!document.activeElement.closest('#editor')), 'Esc did not return to the text');
+  await page.keyboard.press(MOD + '+j'); await page.keyboard.type('zzqx'); await settle(page);
+  assert(await page.textContent('#palette .none') === 'Nothing matches.', 'no empty state');
+});
 /* ---------- right-click menus ---------- */
 const menuItems = page => page.evaluate(() => { const m = document.querySelector('#ctxmenu'); return m && !m.hidden ? [...m.querySelectorAll('button')].map(b => b.querySelector('span').textContent) : null; });
 const pickItem = (page, label) => page.click(`#ctxmenu button:has-text("${label}")`);
